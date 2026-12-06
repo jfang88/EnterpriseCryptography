@@ -7,6 +7,7 @@
 
 > **Revision Note (v1.4):** Appendix A has been removed from the standards document, Appendix B has been renamed to Appendix A, the change-control section has been refreshed, and a document-level external link register has been standardized.
 > **Revision Note (v1.5):** This edition updates post-quantum cryptography (PQC) recommendations, algorithm guidance, migration timelines, and crypto-agility requirements to reflect accelerated industry movement toward 2029 readiness.
+> **Consistency update (2026-12-06):** Aligned to DOC-05 v0.5 following December 2026 NSA/CISA/ONCD advisories and Chrome/Edge 15 March 2027 distrust of ECDSA P-256 CA keys: prohibited ECDSA P-256 root/intermediate CA keys, demoted P-256 to legacy fallback, and elevated P-384 as the primary classical ECC curve.
 > **Consistency update (2026-11-23):** PQC migration targets reframed as PQC programme targets rather than obligations on every team; TLS 1.2 made an approved fallback with a named suite list; the TLS 1.3 profile now lives only in DOC-05.
 > **Consistency update (2026-11-16):** Algorithm requirements in sections 5, 7, and 9 and the PQC transition section are aligned to DOC-05 (Approved Algorithms and PQC Path Summary); hybrid key establishment is brought forward to address harvest-now-decrypt-later exposure; NIST PQC and CISA references added; cross-references and appendix lettering corrected.
 
@@ -373,9 +374,9 @@ This section defines operational controls by secret type.
 
 | Requirement area | Standard |
 |---|---|
-| Algorithms (signatures) | ECDSA P-384 for critical use (roots, CAs, code signing); ECDSA P-256 or Ed25519 for general use; RSA 3072-bit minimum with PSS only where ECC is unsupported (RSA-4096 for critical use). No new RSA-2048 keys |
-| Algorithms (key establishment) | Hybrid ML-KEM-768 with ECDHE (X25519MLKEM768) wherever supported; classical ECDHE X25519 / P-256 / P-384 as fallback only; RSA-OAEP for key wrap only |
-| Quantum status | All algorithms in the two rows above except ML-KEM are approved now, deprecated by NIST after 2030 and disallowed after 2035; see the Post-Quantum Cryptography Transition section |
+| Algorithms (signatures) | ECDSA P-384 for certificates, roots, CAs, and code signing; Ed25519 for SSH and general application signing; RSA 3072-bit minimum with PSS only where P-384/Ed25519 is unsupported (RSA-4096 for critical use). **No ECDSA P-256 root/intermediate CA keys** (distrusted by Chrome/Edge from 15 March 2027); ECDSA P-256 leaf/app keys are legacy fallback only. No new RSA-2048 keys |
+| Algorithms (key establishment) | Hybrid ML-KEM-768 with ECDHE (`X25519MLKEM768`) wherever supported, or `SecP384r1MLKEM1024` for all-NIST FIPS / longest-lived data; classical ECDHE `P-384` / `X25519` as fallback (`P-256` legacy fallback only); RSA-OAEP 3072+ for key wrap only |
+| Quantum status | Classical public-key algorithms above (except ML-KEM) are approved within DOC-05 limits (no P-256 CA keys), deprecated by NIST after 2030, and disallowed after 2035; see DOC-05 and the Post-Quantum Cryptography Transition section |
 | Generation | Prefer HSM or CA engine generation |
 | Private key exposure | Private keys must not be exported from HSM for Tier 1 use cases |
 | Public distribution | Through trust store or certificate repository |
@@ -474,7 +475,7 @@ flowchart LR
 | Control | Requirement |
 |---|---|
 | Key type | Ed25519 preferred for SSH identity unless compatibility requires RSA-4096 |
-| Key exchange | `mlkem768x25519-sha256` preferred (`sntrup761x25519-sha512` acceptable); classical `curve25519-sha256` as fallback only |
+| Key exchange | `mlkem768x25519-sha256` preferred (`sntrup761x25519-sha512` acceptable outside FIPS); classical `ecdh-sha2-nistp384`, then `curve25519-sha256` as fallback (`nistp256` legacy only) |
 | CA trust | Hosts trust CA public key, not many individual static keys |
 | Principals | Certificate principals must be explicit and non-wildcard |
 | Private key handling | No storage in code repos or shared home directories |
@@ -1387,42 +1388,42 @@ Where this standards document refers to access control, secret entitlement, key 
 
 Migration of quantum-vulnerable public-key cryptography is run as a separate, governed **PQC programme**. The programme works to a target of 2029 for priority systems (externally exposed, identity-bearing, and long-retention), ahead of NIST deprecation after 2030.
 
-This standard does **not** require teams to migrate on their own schedule. Outside the programme, the only post-quantum requirement on teams is to enable hybrid key exchange on TLS 1.3 and SSH where their current software already supports it (DOC-05, section 3). Everything else is adopted when the programme schedules it and product support exists.
+This standard does **not** require teams to migrate to PQC signatures on their own schedule. Outside the programme, teams have two immediate requirements: (1) audit and replace any public TLS certificate chains using **ECDSA P-256 root/intermediate CA keys before 15 March 2027** (Google Chrome and Microsoft Edge distrust deadline), and (2) enable hybrid key exchange on TLS 1.3 and SSH where their current software already supports it, **prioritising internet-facing workloads** (DOC-05, section 3). Everything else is adopted when the programme schedules it and product support exists.
 
 ### Priority interpretation
 
-Key establishment and signatures carry different urgency. Traffic recorded today can be decrypted later once the key exchange is broken (harvest-now-decrypt-later, HNDL), so key establishment comes first. Signatures cannot be forged retroactively and can follow later.
+Key establishment and signatures carry different urgency. Traffic recorded today can be decrypted later once the key exchange is broken (harvest-now-decrypt-later, HNDL), so key establishment comes first. Signatures cannot be forged retroactively and generally follow through the PQC programme, except for the **15 March 2027 browser distrust of ECDSA P-256 CA keys**, which requires immediate classical transition to ECDSA P-384 or RSA-3072+/4096 CAs.
 
-The programme's indicative phases are below. They are planning targets for the programme, not obligations on individual teams.
+The programme's indicative phases are below. They are planning targets for the programme, not obligations on individual teams (except for the 15 March 2027 P-256 CA remediation and hybrid KEX enablement above).
 
 | Phase | Programme activity |
 |---|---|
-| 2026 | Teams enable hybrid TLS 1.3 and SSH key exchange where already supported. Programme builds the cryptographic inventory of RSA/ECC dependencies, certificate chains, SSH, code signing, VPN, TLS termination, KMS/HSM integrations, and long-lived protected data |
-| 2027 | Programme extends hybrid key establishment to further TLS, VPN, and key-transport paths as vendor support arrives, and pilots ML-DSA in non-production PKI and code signing |
+| 2026 – Q1 2027 | Teams remediate any **ECDSA P-256 CA certificate chains before 15 March 2027** and enable hybrid TLS 1.3 and SSH key exchange where already supported (prioritising internet-facing workloads). Programme builds the cryptographic inventory (distinguishing P-256 vs P-384) of RSA/ECC dependencies, certificate chains, SSH, code signing, VPN, TLS termination, KMS/HSM integrations, and long-lived protected data |
+| 2027 | Programme extends hybrid key establishment to further TLS, VPN, and key-transport paths as vendor support arrives, evaluates early-2027 Merkle Tree Certificates (MTC) for public HTTPS, and pilots ML-DSA in non-production PKI and code signing |
 | 2028 | Programme pilots PQC signatures in production for selected trust chains and begins firmware and long-lived root migration |
 | 2029 | Programme target for priority systems, with residual legacy use documented and risk accepted |
-- **External anchors:** NIST deprecates quantum-vulnerable public-key algorithms after 2030 and disallows them after 2035 (NIST IR 8547).
+- **External anchors:** Chrome/Edge distrust of ECDSA P-256 CA keys, 100-day public TLS validity, and public `clientAuth` EKU removal on **15 March 2027**; NIST deprecates quantum-vulnerable public-key algorithms after 2030 and disallows them after 2035 (NIST IR 8547).
 
 ### Algorithm table
 
 | Algorithm / family | PQC status | Typical role | Enterprise position |
 |---|---|---|---|
-| ML-KEM (FIPS 203) | PQC | Key establishment / KEM | Preferred. **ML-KEM-768** by default, deployed as a hybrid with ECDHE; ML-KEM-1024 for data needing confidentiality beyond roughly 15 years |
+| ML-KEM (FIPS 203) | PQC | Key establishment / KEM | Preferred. **ML-KEM-768** (`X25519MLKEM768`) by default, deployed as a hybrid with ECDHE; **ML-KEM-1024** (`SecP384r1MLKEM1024`) for all-NIST FIPS hybrid and data needing confidentiality beyond roughly 15 years |
 | ML-DSA (FIPS 204) | PQC | Digital signatures | Preferred general-purpose PQC signature. **ML-DSA-65** by default; ML-DSA-87 for root CAs and long-lived signing roots |
 | SLH-DSA (FIPS 205) | PQC | Digital signatures | Alternative stateless hash-based signature for roots, firmware, and long-horizon use cases |
 | LMS / XMSS (SP 800-208) | PQC | Firmware and boot signing | Approved for firmware and boot signing only, with HSM-enforced state management |
 | FN-DSA (Falcon lineage) | PQC, standard in development | Digital signatures | Monitor; do not adopt until the NIST standard is final and formally approved here |
 | HQC | PQC, standard in development | Key establishment / KEM | Monitor; NIST-selected backup to ML-KEM, not yet standardised |
-| RSA | Not PQC | Encryption, signatures, PKI | Approved now within section 5.4 limits; deprecated by NIST after 2030; replaced through the PQC programme |
-| ECDSA / EdDSA | Not PQC | Digital signatures | Approved now; deprecated by NIST after 2030; replaced by ML-DSA or hybrid signatures through the PQC programme |
-| ECDH / classical DH | Not PQC | Key agreement | Approved now only as the classical half of a hybrid or as a fallback; hybridise with ML-KEM wherever supported |
+| RSA | Not PQC | Encryption, signatures, PKI | Approved now within section 5.4 limits (3072-bit minimum; 4096 critical; no new RSA-2048); deprecated by NIST after 2030; replaced through the PQC programme |
+| ECDSA / EdDSA | Not PQC | Digital signatures | **ECDSA P-384** and **Ed25519** approved now; **ECDSA P-256 CA keys prohibited** (Chrome/Edge distrust 15 March 2027) and P-256 leaf/app keys demoted to legacy fallback; deprecated by NIST after 2030 and replaced by ML-DSA or hybrid signatures through the PQC programme |
+| ECDH / classical DH | Not PQC | Key agreement | Approved now only as the classical half of a hybrid or as a fallback (prefer **P-384** over P-256); hybridise with ML-KEM wherever supported |
 | AES-128 / AES-256 | Not PQC, remains secure | Symmetric encryption | No change required; AES-256 is the enterprise baseline |
 | SHA-256 / SHA-384 / SHA-512 | Not PQC, remains secure | Hashing / integrity | No change required; SHA-256 minimum, SHA-384 preferred |
 | HMAC | Not PQC, remains secure | Message authentication | No change required with approved hash functions and key lengths |
 
 ### Migration principles (applied by the PQC programme)
 
-- Prioritize **key establishment** first because of HNDL exposure, then signatures, PKI, and code signing.
+- Prioritize **key establishment** first because of HNDL exposure (starting with internet-facing workloads), and remediate **ECDSA P-256 CA chains** before 15 March 2027; remaining signatures, PKI, and code signing follow through the programme.
 - Treat **symmetric cryptography**, hashing, and HMAC as still usable, while favoring stronger parameter choices and crypto-agile formats.
 - Default to **hybrid transition patterns** during the migration period so systems retain interoperability while adding PQC protection.
 - Treat RSA-OAEP key transport, including BYOK import wrapping, as quantum-vulnerable: protect the transfer with a hybrid TLS channel, keep wrapping keys short-lived, and adopt ML-KEM encapsulation when the KMS or HSM supports it.
@@ -1445,7 +1446,7 @@ Inline source tags preserved in the document body, such as legacy `Rxx` citation
 | DOC-02 | Secrets, Keys, and Cryptography Technical Standards | v1.5 |
 | DOC-03 | Secrets Management Implementation Guide | v1.1 |
 | DOC-04 | Cryptography Management Implementation Guide | v1.1 |
-| DOC-05 | Approved Algorithms and PQC Path Summary | v0.3 (draft for approval) |
+| DOC-05 | Approved Algorithms and PQC Path Summary | v0.5 (draft for approval) |
 
 ### External Sources
 

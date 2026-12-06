@@ -345,8 +345,8 @@ The approved algorithm baseline and the per-use-case PQC path are defined in DOC
 | LMS / XMSS (SP 800-208) | Yes | Firmware and boot signing only, with HSM-enforced state management |
 | FN-DSA, HQC | Yes, standards in development | Monitor; do not adopt yet |
 | RSA | No | Approved now (3072-bit minimum, no new RSA-2048); deprecated by NIST after 2030; replaced through the PQC programme |
-| ECDSA / EdDSA | No | Approved now; deprecated by NIST after 2030; replaced through the PQC programme |
-| ECDH | No | Approved as the classical half of a hybrid or as a fallback; hybridize with ML-KEM in key-establishment paths |
+| ECDSA / EdDSA | No | **ECDSA P-384** and **Ed25519** approved now; **ECDSA P-256 CA keys prohibited** (Chrome/Edge distrust 15 March 2027) and P-256 leaf/app keys demoted to legacy fallback; deprecated by NIST after 2030 and replaced through the PQC programme |
+| ECDH | No | Approved as the classical half of a hybrid or as a fallback (prefer **P-384** over P-256); hybridize with ML-KEM in key-establishment paths |
 | AES-256 | No, remains secure | Symmetric baseline (GCM for data, XTS for disks, KW / KWP for key wrapping); no PQC change required |
 | SHA-256 / SHA-384 / SHA-512 | No, remains secure | SHA-256 minimum, SHA-384 preferred; no PQC change required |
 
@@ -354,12 +354,12 @@ The approved algorithm baseline and the per-use-case PQC path are defined in DOC
 
 ### Recommended timeline
 
-PQC migration is run as a separate programme (Standards Doc #2, Post-Quantum Cryptography Transition). The phases below are the programme's indicative plan for KMS, HSM, and PKI platforms, not obligations on platform teams. Outside the programme, teams only enable hybrid key exchange where their current software already supports it (DOC-05, section 3).
+PQC migration is run as a separate programme (Standards Doc #2, Post-Quantum Cryptography Transition). The phases below are the programme's indicative plan for KMS, HSM, and PKI platforms, not obligations on platform teams. Outside the programme, teams must audit/remediate any **ECDSA P-256 CA certificate chains before 15 March 2027** and enable hybrid key exchange where their current software already supports it (prioritising internet-facing workloads; DOC-05, section 3).
 
 | Period | Programme activity |
 |---|---|
-| 2026 (now) | Enable hybrid key establishment (`X25519MLKEM768` for TLS 1.3, `mlkem768x25519-sha256` for SSH) wherever supported. Complete cryptographic inventory for RSA, ECDSA, EdDSA, ECDH, SSH, X.509, TLS, VPN, code signing, and KMS/HSM dependencies |
-| 2027 | Extend hybrid key establishment to remaining TLS, VPN, and key-transport paths. Enable crypto-agile designs, capture algorithm metadata, and pilot ML-DSA in non-production PKI and code signing |
+| 2026 (now) – Q1 2027 | Audit and replace any TLS certificate chains relying on **ECDSA P-256 root/intermediate CA keys before 15 March 2027** (Chrome/Edge distrust deadline). Enable hybrid key establishment (`X25519MLKEM768` for TLS 1.3, `mlkem768x25519-sha256` for SSH) wherever supported, prioritising internet-facing workloads. Complete cryptographic inventory (flagging P-256 vs P-384) for RSA, ECDSA, EdDSA, ECDH, SSH, X.509, TLS, VPN, code signing, and KMS/HSM dependencies |
+| 2027 | Extend hybrid key establishment to remaining TLS, VPN, and key-transport paths; track early-2027 Merkle Tree Certificates (MTC). Enable crypto-agile designs, capture algorithm metadata, and pilot ML-DSA in non-production PKI and code signing |
 | 2028 | Pilot ML-DSA or supported PQC signatures in production for selected trust chains; begin firmware and long-lived root migration |
 | 2029 | Target priority production migration for externally exposed, identity-bearing, and long-retention systems, with documented exceptions for unsupported platforms |
 
@@ -368,7 +368,7 @@ PQC migration is run as a separate programme (Standards Doc #2, Post-Quantum Cry
 - **Huawei KMS / cloud KMS services:** Track vendor support for PQC key establishment, certificate, and signing workflows; do not assume current KMS APIs alone deliver full PQC trust-chain migration.
 - **AWS KMS:** Monitor and adopt supported PQC or hybrid capabilities as exposed through AWS cryptographic services, TLS endpoints, or related key-management integrations.
 - **vHSM / CloudHSM:** Use where enterprise-controlled key custody or signature workflows need higher assurance during phased migration; validate library, firmware, PKCS#11, and application compatibility early.
-- **PKI and code signing:** Expected to be the largest PQC programme workstreams, because authentication and signature trust chains take longest to replace.
+- **PKI and code signing:** Expected to be the largest PQC programme workstreams, because authentication and signature trust chains take longest to replace. Immediately eliminate any ECDSA P-256 root/intermediate CA keys ahead of the 15 March 2027 browser distrust deadline.
 
 ### Implementation guidance
 
@@ -387,7 +387,7 @@ PQC migration is run as a separate programme (Standards Doc #2, Post-Quantum Cry
 | DOC-02 | Secrets, Keys, and Cryptography Technical Standards | v1.5 |
 | DOC-03 | Secrets Management Implementation Guide | v1.1 |
 | DOC-04 | Cryptography Management Implementation Guide | v1.1 |
-| DOC-05 | Approved Algorithms and PQC Path Summary | v0.3 (draft for approval) |
+| DOC-05 | Approved Algorithms and PQC Path Summary | v0.5 (draft for approval) |
 
 ### External Sources
 

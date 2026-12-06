@@ -248,7 +248,7 @@ Mapped in Section 5.
 | DOC-02 | Secrets, Keys, and Cryptography Technical Standards | v1.5 |
 | DOC-03 | Secrets Management Implementation Guide | v1.1 |
 | DOC-04 | Cryptography Management Implementation Guide | v1.1 |
-| DOC-05 | Approved Algorithms and PQC Path Summary | v0.3 (draft for approval) |
+| DOC-05 | Approved Algorithms and PQC Path Summary | v0.5 (draft for approval) |
 
 ### External Sources
 
