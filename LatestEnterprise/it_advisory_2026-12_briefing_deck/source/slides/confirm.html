@@ -1,0 +1,17 @@
+<section id="confirm" data-transition="fade">
+<div class="head">
+<p class="eyebrow">The ask</p>
+<h2>What we need each team to confirm</h2>
+</div>
+<div class="checks">
+<div class="check"><p class="n">1</p><div><h3>Every public certificate we own</h3><p>External, extranet and internal sites on public CAs. Check CT logs (crt.sh) for ones we forgot.</p></div></div>
+<div class="check"><p class="n">2</p><div><h3>Which public CA issued each one</h3><p>Issuer and issuing intermediate. We have no complete central list today.</p></div></div>
+<div class="check"><p class="n">3</p><div><h3>Whether the chain has a P-256 CA</h3><p>Run the read-only chain check script from the advisory.</p></div></div>
+<div class="check"><p class="n">4</p><div><h3>When each certificate expires</h3><p>Flag any renewal due after 15 December from an affected CA.</p></div></div>
+<div class="check"><p class="n">5</p><div><h3>How it renews and who owns it</h3><p>Automatic or manual, and who can change the CA or key type.</p></div></div>
+<div class="check"><p class="n">6</p><div><h3>Managed platforms and vendors</h3><p>Cloudflare, AWS, Google Cloud, SaaS hosts: their plan in writing.</p></div></div>
+</div>
+<div class="callout warn"><p class="small" style="color:#14213D"><b>Output:</b> one completed register per team, returned by [date].</p></div>
+<div class="footer"><span>IT Advisory ITA-2026-12-01</span><span class="pg"></span></div>
+<aside>This is the main ask of the briefing. The gap is that we do not have a central inventory of which public CAs we use or when our certificates expire, so each team has to confirm it for the systems it owns. Certificate Transparency logs are the fastest way to find forgotten certificates: every public certificate issued for our domains is listed there. Managed platforms matter because the provider, not us, often chooses the CA.</aside>
+</section>

@@ -1,0 +1,14 @@
+<section id="scope">
+<div class="head">
+<p class="eyebrow">Scope</p>
+<h2>Affected: public certificates opened in Chrome or Edge</h2>
+</div>
+<div class="row">
+<div class="card accent rise" style="--i:0"><p class="num">1</p><h3>Externally facing systems</h3><p class="label">Public websites, customer portals, login pages, and APIs called from browsers.</p></div>
+<div class="card accent rise" style="--i:1"><p class="num">2</p><h3>Extranet services</h3><p class="label">Services for external users and partners, including over leased lines or private links. The network path makes no difference.</p></div>
+<div class="card accent rise" style="--i:2"><p class="num">3</p><h3>Internal sites on public certificates</h3><p class="label">Intranet sites that use a public CA certificate instead of our internal PKI.</p></div>
+</div>
+<p><b>Priority:</b> browser-facing first. System-to-system partner links are outside Chrome’s rule, but confirm with each partner: their trust store may follow later.</p>
+<div class="footer"><span>IT Advisory ITA-2026-12-01</span><span class="pg"></span></div>
+<aside>A certificate is affected only when three things are true: it is a public TLS server certificate, it is opened in Chrome or Edge, and a CA certificate in its chain has a P-256 key. Leased lines and private links do not change this: if an external user opens an extranet page in Chrome and the certificate comes from a public CA, it is in scope. The third group is easy to miss: internal sites that were given a public certificate for convenience.</aside>
+</section>

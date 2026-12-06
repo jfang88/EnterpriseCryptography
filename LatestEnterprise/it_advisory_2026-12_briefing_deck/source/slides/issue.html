@@ -1,0 +1,16 @@
+<section id="issue">
+<div class="head">
+<p class="eyebrow">The issue</p>
+<h2>Public certificates chained to a P-256 CA will fail in Chrome</h2>
+</div>
+<div class="row">
+<div class="card accent rise" style="--i:0"><p class="num">15 Mar 2027</p><p class="label">Chrome stops trusting any public TLS chain that contains a P-256 CA key. Edge is reported to follow.</p></div>
+<div class="card accent rise" style="--i:1"><p class="num">15 Dec 2026</p><p class="label">From this date, a new 90-day certificate from an affected CA outlives the cut-off. Stop issuing from those CAs.</p></div>
+<div class="card rise" style="--i:2"><p class="num">~25%</p><p class="label">of public TLS certificates trusted by Chrome chain to a P-256 CA (industry estimate).</p></div>
+</div>
+<div class="callout warn">
+<p><b>What users see:</b> a full-page certificate error, as for an untrusted certificate. On sites that use HSTS they cannot click through. A Chrome Root Program decision announced 3 December 2026; not caused by a published break of P-256.</p>
+</div>
+<div class="footer"><span>IT Advisory ITA-2026-12-01</span><span class="pg"></span></div>
+<aside>Key message: this is a fixed-date certificate replacement task, not a crypto emergency. Chrome made the decision on 3 December. The hard date is 15 March 2027, but the practical date is 15 December 2026: a 90-day certificate issued from an affected CA after that will still be valid on 15 March and will break before it expires. The 25% figure is Chrome’s reported estimate across the whole web, not our estate; our exposure depends on which CAs we use.</aside>
+</section>

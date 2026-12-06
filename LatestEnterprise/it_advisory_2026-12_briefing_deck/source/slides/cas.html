@@ -1,0 +1,18 @@
+<section id="cas">
+<div class="head">
+<p class="eyebrow">Which CAs (provisional)</p>
+<h2>Six CA owners we may be using are reported as affected</h2>
+</div>
+<table style="font-size:24px">
+<tr class="tbl-head"><th style="width:24%">CA</th><th style="width:30%">Affected chain (reported)</th><th>Where we might use it</th></tr>
+<tr><td>Google Trust Services</td><td>ECDSA intermediates (WE1, possibly WE2)</td><td>Cloudflare edge certificates, Google Cloud managed certificates, Firebase</td></tr>
+<tr><td>Sectigo / ZeroSSL</td><td>ZeroSSL ECC DV CA 2, a Sectigo ECC intermediate</td><td>Sectigo ECC certificates, hosting tools that use ZeroSSL</td></tr>
+<tr><td>SSL.com</td><td>Intermediate operated for Cloudflare</td><td>Cloudflare edge certificates</td></tr>
+<tr><td>Amazon (AWS)</td><td>Amazon Root CA 3</td><td>AWS Certificate Manager ECDSA P-256 certificates (RSA not affected)</td></tr>
+<tr><td>GlobalSign</td><td>GlobalSign ECC Root CA – R4</td><td>GlobalSign ECC certificates on that root</td></tr>
+<tr><td>e-Szigno</td><td>e-Szigno Root CA 2017</td><td>Unlikely, unless an EU supplier uses it</td></tr>
+</table>
+<p class="small"><b>Reported not affected:</b> Let’s Encrypt, DigiCert. Chrome has not published a list, so rely on the chain check, not this table.</p>
+<div class="footer"><span>IT Advisory ITA-2026-12-01</span><span class="pg"></span></div>
+<aside>This list comes from industry analysis of Certificate Transparency data, not from Chrome. Chrome has contacted the affected CAs privately. Reported scale: 8 of 43 CA owners in Chrome’s program, 3 roots and about 330 subordinate CA certificates. Google Trust Services accounts for about two thirds of affected certificates, mostly through Cloudflare and Google Cloud. AWS: only ACM certificates with an ECDSA P-256 key chain to Amazon Root CA 3; RSA ACM certificates are fine.</aside>
+</section>
