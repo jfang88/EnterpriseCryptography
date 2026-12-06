@@ -26,7 +26,7 @@ code { font-family: "Courier New", monospace; font-size: 8.8pt; }
 <h2>The problem</h2>
 <ul>
 <li><b>What changes:</b> Chrome (Microsoft Edge is reported to follow) will stop trusting chains containing a P-256 CA key. Users get a full-page certificate error; on HSTS sites they cannot click through. A P-256 key on the server certificate itself is still fine if its CA chain is P-384 or RSA.</li>
-<li><b>Our systems in scope:</b> externally facing websites and browser-called APIs; extranet services we provide to external users or systems, including over leased lines or private links; and internal sites that use a public CA certificate.</li>
+<li><b>Our systems in scope:</b> externally facing websites and browser-called APIs; extranet services we provide to external users or systems, including over leased lines or private links; internal sites that use a public CA certificate; and SSL VPN or remote-access web portals opened in a browser (the VPN tunnel itself is not affected).</li>
 <li><b>Likely affected CAs (provisional, from industry analysis):</b> Google Trust Services (WE1), ZeroSSL / Sectigo ECC intermediates, SSL.com (used by Cloudflare), and chains to Amazon Root CA 3, GlobalSign ECC Root CA – R4 and e-Szigno Root CA 2017. About 25% of all public certificates. Let’s Encrypt and DigiCert are reported not affected.</li>
 <li><b>Why:</b> Chrome cites the urgency of moving to post-quantum and stronger algorithms. No attack on P-256 has been published, and US agencies say recent private findings “do not present an immediate and widespread threat”. This is a fixed-date task, not an emergency.</li>
 </ul>
