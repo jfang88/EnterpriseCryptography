@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Chrome P-256 CA Distrust: One-Page Brief</title>
+<style>
+@page { size: A4; margin: 11mm 13mm 10mm; }
+body { font-family: Arial, Helvetica, sans-serif; font-size: 9.1pt; line-height: 1.28; color: #1F2733; margin: 0; }
+h1 { font-size: 15.5pt; margin: 0 0 2pt; color: #14213D; }
+.meta { font-size: 8.6pt; color: #555; margin-bottom: 7pt; border-bottom: 1.5pt solid #B8460B; padding-bottom: 4pt; }
+h2 { font-size: 10.6pt; color: #14213D; margin: 6pt 0 2pt; text-transform: uppercase; letter-spacing: 0.4pt; }
+p { margin: 0 0 4pt; }
+ul, ol { margin: 0 0 4pt; padding-left: 15pt; }
+li { margin-bottom: 1.5pt; }
+table { border-collapse: collapse; width: 100%; margin: 2pt 0 4pt; font-size: 8.8pt; }
+th, td { border: 0.6pt solid #B9B6AC; padding: 2.5pt 5pt; text-align: left; vertical-align: top; }
+th { background: #14213D; color: #fff; }
+.box { border-left: 3pt solid #0F6B5C; background: #E1EFEA; padding: 4pt 7pt; margin: 4pt 0; }
+.warn { border-left-color: #B8460B; background: #F7E6DA; }
+code { font-family: "Courier New", monospace; font-size: 8.8pt; }
+.foot { font-size: 8pt; color: #666; margin-top: 6pt; border-top: 0.6pt solid #ccc; padding-top: 3pt; }
+</style></head><body>
+<h1>Chrome distrust of P-256 certificate authorities: problem and actions</h1>
+<div class="meta">IT Advisory ITA-2026-12-01 · Security Architecture · Draft for approval, 6 December 2026 · Audience: IT leads and certificate owners</div>
+
+<div class="box warn"><b>Bottom line:</b> from <b>15 March 2027</b> Chrome will reject public TLS certificates whose chain includes a CA with a P-256 key. Because certificates last about 90 days, the practical deadline is <b>15 December 2026</b>: stop issuing or renewing from affected CAs from that date.</div>
+
+<h2>The problem</h2>
+<ul>
+<li><b>What changes:</b> Chrome (Microsoft Edge is reported to follow) will stop trusting chains containing a P-256 CA key. Users get a full-page certificate error; on HSTS sites they cannot click through. A P-256 key on the server certificate itself is still fine if its CA chain is P-384 or RSA.</li>
+<li><b>Our systems in scope:</b> externally facing websites and browser-called APIs; extranet services we provide to external users or systems, including over leased lines or private links; and internal sites that use a public CA certificate.</li>
+<li><b>Likely affected CAs (provisional, from industry analysis):</b> Google Trust Services (WE1), ZeroSSL / Sectigo ECC intermediates, SSL.com (used by Cloudflare), and chains to Amazon Root CA 3, GlobalSign ECC Root CA – R4 and e-Szigno Root CA 2017. About 25% of all public certificates. Let’s Encrypt and DigiCert are reported not affected.</li>
+<li><b>Why:</b> Chrome cites the urgency of moving to post-quantum and stronger algorithms. No attack on P-256 has been published, and US agencies say recent private findings “do not present an immediate and widespread threat”. This is a fixed-date task, not an emergency.</li>
+</ul>
+
+<div class="box"><b>Not affected — no change needed:</b> certificates from our internal PKI; client certificates, code signing, S/MIME and document signing; SSH keys; TLS key exchange settings (e.g. X25519MLKEM768); encryption at rest, KMS and HSM keys; non-browser clients (Java, .NET, curl, B2B integrations), which use their own trust stores; Firefox and Safari (no date announced). Not affected today does not mean never.</div>
+
+<h2>What each team must confirm</h2>
+<p>We have no complete central list of which public CAs we use or when certificates expire, so each team confirms these for the systems it owns and records them in the register (advisory section 6):</p>
+<ol>
+<li><b>Every public certificate it owns,</b> including forgotten ones. Search Certificate Transparency logs <b>by registered domain, not hostname</b>, for every domain we own: <code>https://crt.sh/?q=%25.example.com&amp;exclude=expired</code> and <code>https://crt.sh/?q=example.com&amp;exclude=expired</code>. Also check cloud consoles, CDN/WAF, load balancers and SaaS hosts.</li>
+<li><b>The public CA and issuing intermediate</b> for each certificate.</li>
+<li><b>Whether the chain contains a P-256 CA</b>, using the read-only script: <code>./check-p256-chain.sh host[:port]</code>, run from a host on the real network path.</li>
+<li><b>When each certificate expires</b> and when it next renews.</li>
+<li><b>How it renews</b> (automatic or manual) and who can change the CA or key type.</li>
+<li><b>The written plan of any platform or vendor</b> that chooses the CA for us (Cloudflare, AWS, Google Cloud, SaaS).</li>
+</ol>
+
+<h2>Actions and dates</h2>
+<table>
+<tr><th style="width:17%">Date</th><th>Action</th><th style="width:20%">Who</th></tr>
+<tr><td>This week</td><td>Name one owner per team for the certificate register.</td><td>IT leads</td></tr>
+<tr><td><b>15 Dec 2026</b></td><td>Stop issuing or renewing from affected CAs, including auto-renewals. Change the CA or key setting first.</td><td>Certificate owners</td></tr>
+<tr><td>[date]</td><td>Return the completed register to Security Architecture.</td><td>Each team</td></tr>
+<tr><td>31 Jan 2027</td><td>Reissue affected certificates from a P-384 or RSA CA chain (P-384 preferred); re-run the check. Escalate vendor or platform blockers.</td><td>Certificate owners</td></tr>
+<tr><td><b>15 Mar 2027</b></td><td>Chrome distrust begins. Same day: public certificate lifetime drops to 100 days and public CAs stop issuing client-authentication certificates.</td><td>—</td></tr>
+</table>
+<p><b>How to fix:</b> where we choose the CA, reissue from a P-384 or RSA chain. AWS ACM: request EC_secp384r1 or RSA. Cloudflare: check the CA per hostname and pick an unaffected one where Advanced Certificate Manager allows; otherwise get Cloudflare’s plan. Managed platforms and SaaS: get the provider’s plan and date in writing, then verify the new chain.</p>
+
+<div class="foot">Full detail, check script and register template: IT Advisory ITA-2026-12-01 (LatestEnterprise/it_advisory_2026-12_chrome_p256_ca_distrust.md). Open items: affected-CA list is provisional; other browsers and trust stores may follow.</div>
+</body></html>

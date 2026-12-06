@@ -1,0 +1,37 @@
+<section id="summary">
+<div class="top">
+<p class="eyebrow">Action required · IT Advisory ITA-2026-12-01</p>
+<h2>Chrome distrusts P-256 CA chains from 15 March 2027</h2>
+</div>
+<div class="cols">
+<div class="col hot">
+<h3>The problem</h3>
+<div class="item"><p class="k">What changes</p><p>Chrome (Edge reported to follow) rejects public TLS certificates whose chain has a P-256 CA key: a full-page error, with no click-through on HSTS sites.</p></div>
+<div class="item"><p class="k">Our systems in scope</p><p>External sites and APIs, extranet services (including over leased lines) and internal sites on public certificates.</p></div>
+<div class="item"><p class="k">Likely affected CAs (provisional)</p><p>Google Trust Services, ZeroSSL / Sectigo, SSL.com, Amazon Root CA 3, GlobalSign ECC R4, e-Szigno. About 25% of all public certificates.</p></div>
+<div class="not"><p><b>Not affected:</b> internal PKI, client and code-signing certificates, S/MIME, SSH, non-browser clients, and P-256 server keys under a P-384 or RSA CA.</p></div>
+</div>
+<div class="col">
+<h3>What each team must confirm</h3>
+<ol class="list">
+<li>Every public certificate it owns, including forgotten ones.</li>
+<li>The public CA and issuing intermediate for each.</li>
+<li>Whether the chain contains a P-256 CA.</li>
+<li>When each expires and renews.</li>
+<li>How it renews (auto or manual) and who can change the CA.</li>
+<li>The written plan from any platform or vendor (Cloudflare, AWS, Google, SaaS).</li>
+</ol>
+<div class="code"><p><span class="c"># Find: per registered domain</span><br>crt.sh/?q=%25.example.com<br><span class="c"># Check: per live host</span><br>./check-p256-chain.sh host</p></div>
+</div>
+<div class="col ok">
+<h3>Actions and dates</h3>
+<div class="date"><p class="d">15 Dec 2026</p><p><b>Stop</b> issuing or renewing from affected CAs, including auto-renewals.</p></div>
+<div class="date"><p class="d plain">[date]</p><p><b>Return</b> the certificate register to Security Architecture.</p></div>
+<div class="date"><p class="d plain">31 Jan 2027</p><p><b>Fix:</b> reissue from a P-384 or RSA CA chain; re-run the check.</p></div>
+<div class="date"><p class="d">15 Mar 2027</p><p><b>Cut-off.</b> Same day: 100-day maximum lifetime; no client-auth certificates from public CAs.</p></div>
+<p><b>Each IT lead:</b> name an owner per team today; escalate vendor blockers early.</p>
+</div>
+</div>
+<div class="footer"><span>Full detail, script and register: IT Advisory ITA-2026-12-01</span><span>Security Architecture · Draft, 6 Dec 2026</span></div>
+<aside>One-slide summary of the advisory for people who won’t read the full briefing. Left: the problem and scope, with what is not affected. Middle: what each team must confirm, with the two commands. Right: the dates and actions. Set the register return date before circulating. The affected-CA list is provisional.</aside>
+</section>
