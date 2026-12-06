@@ -1,7 +1,7 @@
 # IT Advisory: Chrome Distrust of P-256 Certificate Authorities
 
 **Advisory ID:** ITA-2026-12-01  
-**Date:** 5 December 2026  
+**Date:** 5 December 2026 (updated 6 December 2026: CT log search guidance in Step 1)  
 **Owner:** Security Architecture  
 **Audience:** IT operations, infrastructure, cloud, web and API teams  
 **Status:** For action  
@@ -94,7 +94,16 @@ Reported scale: 8 of 43 CA owners in Chrome's program, 3 roots, about 330 subord
 Find every public TLS certificate your team owns on externally facing systems, extranet services (including those reached over leased lines or private links), and internal sites that use a public CA certificate. Places to look:
 
 - Certificate management platform or CMDB, where it exists.
-- **Certificate Transparency logs** list every public certificate issued for our domains, including ones we have forgotten. Search each domain at `https://crt.sh/?q=%25.example.com` (replace `example.com`; `%25` is a wildcard).
+- **Certificate Transparency (CT) logs** list every public certificate issued for our domains, including ones we have forgotten. Search by **registered domain, not hostname**: one wildcard search returns certificates for every host under that domain. For each domain (replace `example.com`):
+  - `https://crt.sh/?q=%25.example.com&exclude=expired` finds all subdomains (`%25` is the `%` wildcard).
+  - `https://crt.sh/?q=example.com&exclude=expired` finds the bare domain itself, which the wildcard search may not return.
+
+  Search **every domain we own**, not just the main one: country domains (`.co.uk`, `.com.au`), brand and product domains, acquired companies' domains, and domains used only for extranet or partner services. Things to know about the results:
+  - **Wildcard certificates hide hostnames.** A `*.example.com` certificate appears once; find which servers, load balancers and CDNs have it installed.
+  - **The issuer column shows the CA.** Scan it for the CAs in section 4 to find likely-affected certificates first.
+  - **CT shows what was issued, not what is deployed or the chain a server sends.** Still run the Step 2 check against each live host.
+  - **Large domains can time out on crt.sh.** Search one level down (for example `%25.api.example.com`) or use the CT search in your CA's or CDN's console.
+  - **Internal hostnames on public certificates show up here too,** which helps find in-scope internal sites. Those names are already public.
 - Cloud consoles: AWS Certificate Manager, Azure Key Vault and App Service, Google Cloud Certificate Manager.
 - CDN, WAF and edge providers: Cloudflare (SSL/TLS > Edge Certificates), Akamai, Azure Front Door, AWS CloudFront.
 - Load balancers, API gateways and web servers that hold their own certificates.
