@@ -1,0 +1,16 @@
+<section id="fix">
+<div class="head">
+<p class="eyebrow">How to fix</p>
+<h2>Move affected certificates to a P-384 or RSA chain</h2>
+</div>
+<table>
+<tr class="tbl-head"><th style="width:36%">Situation</th><th>Action</th></tr>
+<tr><td>We choose the CA</td><td>Reissue from a P-384 ECDSA or RSA CA chain. Server key can stay P-256; P-384 preferred.</td></tr>
+<tr><td>AWS ACM, ECDSA P-256 key</td><td>Request a replacement with EC_secp384r1 or RSA, then re-run the chain check.</td></tr>
+<tr><td>Cloudflare edge certificate</td><td>Check the CA per hostname. With Advanced Certificate Manager, pick an unaffected CA; otherwise get Cloudflare’s plan.</td></tr>
+<tr><td>Google Cloud, Firebase, SaaS hosts</td><td>Get the provider’s plan and date in writing; verify the new chain.</td></tr>
+<tr><td>Chain check says “no”</td><td>No action. Record it in the register.</td></tr>
+</table>
+<div class="footer"><span>IT Advisory ITA-2026-12-01</span><span class="pg"></span></div>
+<aside>The fix is the CA chain, not necessarily the server key: a P-256 server key under a P-384 or RSA CA keeps working. Our enterprise standard prefers P-384 for new certificates, so where a team is reissuing anyway, P-384 is the better choice. On managed platforms the provider chooses the CA; most are expected to switch for us, but we need that in writing and a check once they do.</aside>
+</section>

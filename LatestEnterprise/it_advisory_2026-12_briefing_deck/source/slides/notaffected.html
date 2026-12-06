@@ -1,0 +1,18 @@
+<section id="notaffected" class="tint">
+<div class="head">
+<p class="eyebrow" style="color:#0F6B5C">Not affected</p>
+<h2>Most certificates and systems need no change</h2>
+</div>
+<table>
+<tr class="tbl-head"><th style="width:42%">Not affected</th><th>Why</th></tr>
+<tr><td>Internal (private) CA certificates</td><td>Chrome’s rule covers only its public root store</td></tr>
+<tr><td>Server certificates with their own P-256 key</td><td>Only CA keys in the chain count</td></tr>
+<tr><td>Client, code-signing, email (S/MIME) certificates</td><td>Rule covers TLS server certificates only</td></tr>
+<tr><td>SSH, TLS key exchange settings, KMS and HSM keys</td><td>Not part of a public certificate chain</td></tr>
+<tr><td>Firefox and Safari</td><td>No distrust date announced</td></tr>
+<tr><td>Non-browser clients (apps, Java, curl, B2B)</td><td>Use their own or the OS trust store</td></tr>
+</table>
+<div class="callout"><p><b>Do not replace certificates unless the chain check shows a P-256 CA.</b> Not affected today does not mean never.</p></div>
+<div class="footer"><span>IT Advisory ITA-2026-12-01</span><span class="pg"></span></div>
+<aside>This slide is here to stop over-reaction. Teams should not start replacing internal certificates, SSH keys or client certificates. The only trigger for action is a public TLS server certificate whose chain contains a P-256 CA. The one caveat: other browsers and trust stores may follow later, which is why the register records everything.</aside>
+</section>
