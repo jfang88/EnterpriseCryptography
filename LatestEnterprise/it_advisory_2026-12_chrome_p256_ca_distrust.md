@@ -145,6 +145,12 @@ For several domains, put them in a text file, one per line (blank lines and `#` 
 ./check-p256-chain.sh --domains-file domains.txt > p256-results.csv
 ```
 
+crt.sh is often slow or busy for large domains. The script retries each lookup three times, waiting up to 5 minutes each time. If a lookup still fails, the CSV gets an **ERROR row saying which certificates are missing**: the results for that domain are incomplete, so re-run later. Alternatively, open `https://crt.sh/?q=%25.example.com&output=json&exclude=expired` in a browser, save the page, and check from the saved file:
+
+```bash
+./check-p256-chain.sh --ct-json saved.json > p256-results.csv
+```
+
 Wildcard certificates (`*.example.com`) have no single server to connect to, so the script checks the copy of each wildcard certificate held in the Certificate Transparency logs, with its issuing CA, and reports YES, no or CHECK as for any host. Those rows start with `WILDCARD` in the `detail` column. A YES means the CA that issued the wildcard is affected: find the hostnames that use it (load balancer, CDN or server configuration) and fix them all. Names that only exist internally, or no longer resolve, come back as `ERROR`.
 
 For many hostnames from a file, one per line:
@@ -242,8 +248,8 @@ Limits:
 
 - The bash script checks the chain the server **sends** plus the root. The PowerShell script checks the chain **Windows builds**, which can differ slightly when CAs are cross-signed. Chrome builds its own path; with cross-signed chains it may not match either.
 - It reports what one server returns. Behind a load balancer or CDN with several certificates, check each hostname and region.
-- The bash script (v1.3) was tested on Linux against test chains with P-256, P-384 and RSA roots and intermediates, an unreachable host, a silent host, and `--domain` / `--domains-file` with wildcard certificates (against a stand-in for crt.sh); its trust-store reading was checked against a real system store, which holds exactly the three P-256 roots listed in section 4. It uses only tools built into macOS but has not yet been run on a Mac. The PowerShell script has not yet been run. Check the first results of each against a browser's certificate viewer.
-- `--domain` relies on crt.sh, which can be slow or time out for large domains; run it again, or list hostnames by hand.
+- The bash script (v1.4) was tested on Linux against test chains with P-256, P-384 and RSA roots and intermediates, an unreachable host, a silent host, and `--domain` / `--domains-file` with wildcard certificates (against a stand-in for crt.sh); its trust-store reading was checked against a real system store, which holds exactly the three P-256 roots listed in section 4. It uses only tools built into macOS but has not yet been run on a Mac. The PowerShell script has not yet been run. Check the first results of each against a browser's certificate viewer.
+- `--domain` relies on crt.sh. A failed lookup is reported as an ERROR row, never as "no certificates"; if you see one, re-run later or use `--ct-json`.
 
 ---
 
