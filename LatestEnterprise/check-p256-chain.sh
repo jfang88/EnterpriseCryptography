@@ -1,27 +1,34 @@
 #!/usr/bin/env bash
-# check-p256-chain.sh  v2.0  (IT Advisory ITA-2026-12-01)
+# check-p256-chain.sh  v2.1  (IT Advisory ITA-2026-12-01)
 #
 # Checks public TLS certificates for a CA with a P-256 key in the chain (Chrome distrusts
 # these from 15 March 2027). Lists EVERY certificate checked, OK and not OK, with the worst first.
 # Read-only: it reads certificates and changes nothing.
 #
 # Usage:
-#   ./check-p256-chain.sh --domain example.com > p256-results.csv
-#   ./check-p256-chain.sh --domains-file domains.txt > p256-results.csv   (one domain per line)
-#   ./check-p256-chain.sh host[:port] [host[:port] ...] > p256-results.csv
-#   ./check-p256-chain.sh --ct-json saved.json > p256-results.csv  (crt.sh JSON saved from a browser)
+#   ./check-p256-chain.sh --domain example.com -o p256-results.csv
+#   ./check-p256-chain.sh --domains-file domains.txt -o p256-results.csv   (one domain per line)
+#   ./check-p256-chain.sh host[:port] [host[:port] ...] -o p256-results.csv
+#   ./check-p256-chain.sh --ct-json saved.json -o p256-results.csv  (crt.sh JSON saved from a browser)
+#
+#   -o FILE     writes the CSV to FILE, sorted worst first, and updates it after every row,
+#               so it is usable while the check runs and if you stop it. Without -o, rows go
+#               to standard output as they are checked (> file.csv works too, unsorted).
 #
 #   --domain D  finds every UNEXPIRED public certificate for D and its subdomains in the
 #               Certificate Transparency logs (crt.sh), then checks each hostname on it.
 #               If a hostname cannot be reached from this computer (internal, firewalled,
-#               no longer in DNS), the copy of its newest certificate in the CT logs is
-#               checked instead. Wildcard names (*.D) are checked from the CT log copy.
+#               no longer in DNS), its certificates in the CT logs are checked instead.
+#               Nothing is merged away: a name with certificates from several CAs gets one
+#               row per CA (the newest certificate from each), and wildcard names (*.D) are
+#               checked from the CT log copy, one row per CA.
 #
-# Output: a CSV that opens cleanly in Excel, one row per hostname or wildcard name, sorted
+# Output: a CSV that opens cleanly in Excel, one row per name and issuing CA. With -o it is sorted
 # FIX NEEDED first, then CHECK BY HAND, NOT CHECKED, OK. A summary is printed on screen.
 #   status          FIX NEEDED | CHECK BY HAND | NOT CHECKED | OK
 #   name            hostname[:port], or *.wildcard name
 #   checked_from    live server | CT log copy (server not reachable) | CT log copy (wildcard)
+#                   | CT log copy (another CA for this name)
 #   expires         expiry date of the certificate checked (YYYY-MM-DD)
 #   server_key      key of the server certificate (a P-256 key here is fine on its own)
 #   issuing_ca      CA that signed the server certificate
@@ -46,7 +53,7 @@ P256_ROOTS="${P256_ROOTS:-Amazon Root CA 3|GlobalSign ECC Root CA - R4|e-Szigno 
 TIMEOUT="${TIMEOUT:-10}"
 TAB="$(printf '\t')"
 
-usage() { sed -n '8,18p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '8,25p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 say()   { [ "${QUIET:-0}" = "1" ] || echo "$*" >&2; }
 
 command -v openssl >/dev/null 2>&1 || { echo "error: openssl not found" >&2; exit 2; }
@@ -89,12 +96,19 @@ emit() { # status name from expires serverkey issuing root rootkey p256 ctcas no
   case "$1" in "FIX NEEDED") rank=1 ;; "CHECK BY HAND") rank=2 ;; "NOT CHECKED") rank=3 ;; *) rank=4 ;; esac
   line="$(q "$1"),$(q "$2"),$(q "$3"),$(q "$4"),$(q "$5"),$(q "$6"),$(q "$7"),$(q "$8"),$(q "$9"),$(q "${10}"),$(q "${11}")"
   printf '%s\t%s\t%s\n' "$rank" "$2" "$line" >> "$ROWS"
+  if [ -n "$OUT" ]; then write_out; else echo "$line"; fi
+}
+HEADER="status,name,checked_from,expires,server_key,issuing_ca,root_ca,root_key,p256_ca_found,ct_log_cas,notes"
+OUT=""
+write_out() { # rewrite the -o file, sorted worst first (written to a temporary file, then moved)
+  { echo "$HEADER"; sort -t "$TAB" -k1,1n -k2,2 "$ROWS" | cut -f3-; } > "$OUT.tmp" && mv -f "$OUT.tmp" "$OUT"
 }
 ct_cas() { # $1 = name; prints the CAs seen for it in the CT logs, separated by "; "
   awk -F'\t' -v n="$1" '$2 == n && !($1 in s) { s[$1] = 1; out = out (out == "" ? "" : "; ") $1 } END { print out }' "$ALLPAIRS"
 }
-ct_newest() { # $1 = name; prints the newest crt.sh id seen for it
-  awk -F'\t' -v n="$1" '$2 == n && $3 + 0 > m + 0 { m = $3 } END { if (m != "") print m }' "$ALLPAIRS"
+ct_by_ca() { # $1 = name; prints "CA<TAB>newest crt.sh id" for each CA with a certificate for it
+  awk -F'\t' -v n="$1" '$2 == n { if (!($1 in id)) order[++m] = $1; if ($3 + 0 > id[$1] + 0) id[$1] = $3 }
+                        END { for (i = 1; i <= m; i++) print order[i] "\t" id[order[i]] }' "$ALLPAIRS"
 }
 
 # ---- Certificate Transparency (crt.sh) --------------------------------------
@@ -180,12 +194,20 @@ while [ "$#" -gt 0 ]; do
                  done < "$2"
                  shift 2 ;;
     --ct-json)   add_ct_json "${2:-}"; shift 2 ;;
+    -o|--out)    [ -n "${2:-}" ] || usage; OUT="$2"; shift 2 ;;
+    --out=*)     OUT="${1#--out=}"; shift ;;
     -h|--help)   usage ;;
     -*)          echo "unknown option: $1" >&2; usage ;;
     *)           echo "$1" | tr 'A-Z' 'a-z' >> "$TARGETS"; shift ;;
   esac
 done
 [ "${NO_DOWNLOAD:-0}" = "1" ] && HAVE_CURL=0
+if [ -n "$OUT" ]; then
+  : > "$OUT" 2>/dev/null || { echo "error: cannot write $OUT" >&2; exit 2; }
+  write_out; say "Writing results to $OUT (updated after every row)"
+else
+  echo "$HEADER"
+fi
 
 # ---- certificate helpers ------------------------------------------------------
 keytype() {   # prints P-256, P-384, RSA-2048, ... for a PEM certificate
@@ -384,30 +406,37 @@ while read -r target; do
   split_pem "$tmp/raw" "$tmp"
   certs=(); for f in "$tmp"/*.pem; do [ -s "$f" ] && certs+=("$f"); done
   label="$host"; [ "$port" = "443" ] || label="$host:$port"
+  ct_by_ca "$host" > "$tmp/cas"
+  served=""
   if [ "${#certs[@]}" -gt 0 ]; then
+    served="$(ca_label "$(iss "${certs[0]}")")"
     evaluate "$label" "live server" ""
-    continue
-  fi
-  # Not reachable from here: check the newest certificate for this name in the CT logs instead.
-  id="$(ct_newest "$host")"
-  if [ -n "$id" ] && rm -f "$tmp"/*.pem && ct_copy "$id" "$tmp"; then
-    say "    not reachable; checked its newest certificate in the CT logs (crt.sh id $id)"
-    evaluate "$label" "CT log copy (server not reachable)" \
-      "Server not reachable from here (internal, firewalled or retired?). Checked its newest CT log certificate (crt.sh id $id): confirm where it is deployed."
-  elif [ -n "$id" ]; then
-    emit "NOT CHECKED" "$label" "server not reachable" "" "" "" "" "" "" "$(ct_cas "$host")" \
-      "Could not connect within ${TIMEOUT}s and could not download its CT log certificate (crt.sh id $id). Check the CAs in ct_log_cas against advisory section 4, or run from a network that reaches it."
+    from="CT log copy (another CA for this name)"
+    why="This name also has a certificate from this CA in the CT logs; it is not the one this server sent. It may be on another server, region or CDN, or unused: find where it is deployed."
+  elif [ -s "$tmp/cas" ]; then
+    from="CT log copy (server not reachable)"
+    why="Server not reachable from here (internal, firewalled or retired?). Checked the newest certificate from this CA in the CT logs: confirm where it is deployed."
   else
     emit "NOT CHECKED" "$label" "server not reachable" "" "" "" "" "" "" "" \
       "Could not connect within ${TIMEOUT}s or no certificate returned. Check the name and port, or run from a network that reaches it."
+    continue
   fi
+  # One more row for each CA in the CT logs that is not the CA of the certificate the server sent.
+  while IFS="$TAB" read -r ca id; do
+    [ -n "$ca" ] && [ "$ca" != "$served" ] || continue
+    rm -rf "$tmp/ct"; mkdir -p "$tmp/ct"
+    if ct_copy "$id" "$tmp/ct"; then
+      evaluate "$label" "$from" "${why} (crt.sh id $id)"
+    else
+      emit "CHECK BY HAND" "$label" "$from" "" "" "$ca" "" "" "" "$(ct_cas "$host")" \
+        "Could not download this certificate (crt.sh id $id) or its issuing CA: check this CA against advisory section 4. ${why}"
+    fi
+  done < "$tmp/cas"
 done < "$TARGETS"
 
 # ---- results: worst first, then a summary on screen ------------------------------
-echo "status,name,checked_from,expires,server_key,issuing_ca,root_ca,root_key,p256_ca_found,ct_log_cas,notes"
-sort -t "$TAB" -k1,1n -k2,2 "$ROWS" | cut -f3-
 say ""
-say "Done: $count hosts and $wcount wildcard names."
+say "Done: $count hosts and $wcount wildcard names, $(grep -c . "$ROWS") rows${OUT:+ in $OUT}."
 for s in "FIX NEEDED" "CHECK BY HAND" "NOT CHECKED" "OK"; do
   say "  $(printf '%-14s' "$s") $(grep -c "^[0-9]$TAB[^$TAB]*$TAB\"$s\"" "$ROWS")"
 done
