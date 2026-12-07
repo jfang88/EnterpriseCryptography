@@ -1,7 +1,7 @@
 # IT Advisory: Chrome Distrust of P-256 Certificate Authorities
 
 **Advisory ID:** ITA-2026-12-01  
-**Date:** 5 December 2026 (updated 7 December 2026: CT log search guidance in Step 1; SSL VPN portals in scope; CA notification and unnamed CAs in section 4)  
+**Date:** 5 December 2026 (updated 7 December 2026: CT log search guidance in Step 1; SSL VPN portals in scope; CA notification and unnamed CAs in section 4; check scripts now separate files, also check the root CA's key, PowerShell version added)  
 **Owner:** Security Architecture  
 **Audience:** IT operations, infrastructure, cloud, web and API teams  
 **Status:** For action  
@@ -118,7 +118,10 @@ Find every public TLS certificate your team owns on externally facing systems, e
 
 ### Step 2. Check the issuing CA and the chain
 
-Run the script in section 8 against each public hostname. It reports the certificate expiry date, the issuing CA, and whether any CA in the chain has a P-256 key. It only reads the certificate; it changes nothing.
+Run the check script (section 8) against each public hostname. It reports the certificate expiry date, the issuing CA, the root CA, and whether any CA in the chain, **including the root**, has a P-256 key. It only reads the certificate; it changes nothing. Two versions do the same check:
+
+- **Linux or macOS:** [`check-p256-chain.sh`](check-p256-chain.sh)
+- **Windows:** [`Check-P256Chain.ps1`](Check-P256Chain.ps1)
 
 For a single hostname:
 
@@ -126,10 +129,18 @@ For a single hostname:
 ./check-p256-chain.sh www.example.com
 ```
 
+```powershell
+.\Check-P256Chain.ps1 www.example.com
+```
+
 For many hostnames from a file, one per line:
 
 ```bash
 xargs ./check-p256-chain.sh < hostnames.txt > p256-results.csv
+```
+
+```powershell
+Get-Content hostnames.txt | .\Check-P256Chain.ps1 | Export-Csv p256-results.csv -NoTypeInformation
 ```
 
 Run it from a machine that reaches the site directly. For extranet and leased-line services, run it from a host on that network path. A TLS-inspecting proxy shows the proxy's own certificate instead of the site's.
@@ -181,61 +192,43 @@ Copy this table into the team's tracker, or return it to CM/Security.
 
 ## 8. Check script
 
-Save as `check-p256-chain.sh`, then run `chmod +x check-p256-chain.sh`. Needs only `bash` and `openssl` (Linux or macOS). Output is CSV: hostname, leaf expiry, leaf key type, issuing CA, whether a P-256 CA is in the chain, and which one.
+Both scripts are in the repository next to this advisory. Download the one for your platform; do not retype it.
 
-```bash
-#!/usr/bin/env bash
-# Check public TLS certificate chains for P-256 CA keys (Chrome distrust, 15 March 2027)
-# and report certificate expiry. Usage: ./check-p256-chain.sh host[:port] [host[:port] ...]
-# Needs: bash, openssl. Read-only: it only opens a TLS connection and reads the certificates.
+| | Linux / macOS | Windows |
+|---|---|---|
+| **File** | [`check-p256-chain.sh`](check-p256-chain.sh) | [`Check-P256Chain.ps1`](Check-P256Chain.ps1) |
+| **Needs** | `bash` 3.2 or later (the macOS default is fine), `openssl` (OpenSSL 1.1.1+, 3.x, or the LibreSSL that ships with macOS), and the standard `awk`, `sed`, `grep`, `mktemp` | Windows PowerShell 5.1 (built into Windows 10/11 and Server 2016+) or PowerShell 7+. Nothing else. |
+| **Optional** | `curl`, to download a root CA that the local trust store does not have | — |
+| **Setup** | `chmod +x check-p256-chain.sh` | If scripts are blocked: `Unblock-File .\Check-P256Chain.ps1`, or run `powershell -ExecutionPolicy Bypass -File .\Check-P256Chain.ps1 <host>` |
+| **Network** | Outbound TCP to each host's TLS port (usually 443), plus HTTP to CA download addresses if `curl` is used. No TLS-inspecting proxy in the path. | Same; Windows itself downloads missing CA certificates. |
 
-# Roots with P-256 keys that servers do not usually send in the chain.
-P256_ROOTS="${P256_ROOTS:-Amazon Root CA 3|GlobalSign ECC Root CA - R4|e-Szigno Root CA 2017}"
+Both produce the same columns:
 
-echo "host,leaf_expiry,leaf_key,issuing_ca,p256_ca_in_chain,detail"
-for target in "$@"; do
-  host="${target%%:*}"; port="${target##*:}"; [ "$port" = "$target" ] && port=443
-  tmp="$(mktemp -d)"
-  openssl s_client -connect "$host:$port" -servername "$host" -showcerts </dev/null 2>/dev/null \
-    | awk -v d="$tmp" '/-----BEGIN CERTIFICATE-----/{n++; f=sprintf("%s/%02d.pem", d, n)} f{print > f} /-----END CERTIFICATE-----/{f=""}'
-  certs=("$tmp"/*.pem)
-  if [ ! -s "${certs[0]}" ]; then echo "$host:$port,ERROR,,,,could not connect or no certificate returned"; rm -rf "$tmp"; continue; fi
-
-  leaf="${certs[0]}"
-  expiry="$(openssl x509 -in "$leaf" -noout -enddate | cut -d= -f2)"
-  leaftext="$(openssl x509 -in "$leaf" -noout -text)"
-  leafkey="$(echo "$leaftext" | grep -m1 -oE 'ASN1 OID: [a-z0-9]+' | sed 's/ASN1 OID: //')"
-  [ -z "$leafkey" ] && leafkey="RSA $(echo "$leaftext" | grep -m1 -oE '[0-9]+ bit')"
-  issuer="$(openssl x509 -in "$leaf" -noout -issuer -nameopt RFC2253 | sed 's/^issuer=//; s/,/;/g')"
-
-  flag="no"; detail=""
-  for ca in "${certs[@]:1}"; do
-    if openssl x509 -in "$ca" -noout -text | grep -q 'ASN1 OID: prime256v1'; then
-      flag="YES"; detail+="P-256 CA: $(openssl x509 -in "$ca" -noout -subject -nameopt RFC2253 | sed 's/^subject=//; s/,/;/g') | "
-    fi
-  done
-  top="${certs[-1]}"
-  topissuer="$(openssl x509 -in "$top" -noout -issuer -nameopt RFC2253)"
-  if echo "$topissuer" | grep -qE "CN=($P256_ROOTS)(,|$)"; then
-    flag="YES"; detail+="chains to P-256 root: $(echo "$topissuer" | grep -oE "CN=($P256_ROOTS)")"
-  fi
-  echo "$host:$port,$expiry,$leafkey,$issuer,$flag,${detail% | }"
-  rm -rf "$tmp"
-done
-```
+| Column | Meaning |
+|---|---|
+| `host` | Hostname and port checked |
+| `leaf_expiry` | When the server certificate expires |
+| `leaf_key` | Server certificate key type (P-256 here is fine on its own) |
+| `issuing_ca` | The CA that issued the server certificate |
+| `root_ca`, `root_key` | The root the chain ends at, and its key type (`not found` if it could not be located) |
+| `p256_ca_in_chain` | **YES**: a CA in the chain has a P-256 key, fix needed. **no**: chain is fine. **CHECK**: the root could not be found, so check by hand |
+| `detail` | Which CA triggered YES or CHECK |
 
 Example output:
 
 ```
-host,leaf_expiry,leaf_key,issuing_ca,p256_ca_in_chain,detail
-shop.example.com:443,Feb 20 10:11:12 2027 GMT,prime256v1,CN=WE1;O=Google Trust Services;C=US,YES,P-256 CA: CN=WE1;O=Google Trust Services;C=US
-api.example.com:443,Mar 2 08:00:00 2027 GMT,prime256v1,CN=E7;O=Let's Encrypt;C=US,no,
+host,leaf_expiry,leaf_key,issuing_ca,root_ca,root_key,p256_ca_in_chain,detail
+shop.example.com:443,Feb 20 10:11:12 2027 GMT,P-256,CN=WE1;O=Google Trust Services;C=US,CN=GTS Root R4;O=Google Trust Services LLC;C=US,P-384,YES,P-256 CA sent: WE1
+api.example.com:443,Mar 2 08:00:00 2027 GMT,P-256,CN=E7;O=Let's Encrypt;C=US,CN=ISRG Root X2;O=Internet Security Research Group;C=US,P-384,no,
 ```
+
+How the root is checked: servers usually do not send the root CA, so the scripts look it up in the computer's trust store, or download it from the address in the certificate, and check the root's own key. This catches any P-256 root, including roots of the two affected CA owners not yet named. As a fallback, a chain ending at one of the three known P-256 roots is flagged by name; if Chrome publishes more, add them to `P256_ROOTS` (bash) or `-P256Roots` (PowerShell).
 
 Limits:
 
-- It checks the chain the server **sends**. Most servers do not send the root, so the script also flags chains that end at one of the three known P-256 roots. If Chrome publishes more, add them to `P256_ROOTS`.
+- The bash script checks the chain the server **sends** plus the root. The PowerShell script checks the chain **Windows builds**, which can differ slightly when CAs are cross-signed. Chrome builds its own path; with cross-signed chains it may not match either.
 - It reports what one server returns. Behind a load balancer or CDN with several certificates, check each hostname and region.
+- The bash script was tested against test chains with P-256, P-384 and RSA roots and intermediates. The PowerShell script has not yet been run; check its first results against the bash script or a browser.
 
 ---
 
