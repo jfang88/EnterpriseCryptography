@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# check-p256-chain.sh  v2.1  (IT Advisory ITA-2026-12-01)
+# check-p256-chain.sh  v2.3  (IT Advisory ITA-2026-12-01)
 #
 # Checks public TLS certificates for a CA with a P-256 key in the chain (Chrome distrusts
 # these from 15 March 2027). Lists EVERY certificate checked, OK and not OK, with the worst first.
@@ -43,13 +43,18 @@
 #
 # Settings (environment variables):
 #   P256_ROOTS    names of known P-256 roots, separated by |
+#   P256_CAS      names of known P-256 issuing CAs, separated by |; used only when a certificate
+#                 from the CT logs cannot be downloaded (default: WE1, Google Trust Services)
 #   TRUST_BUNDLE  a PEM file of trusted roots, used instead of the system store
 #   NO_DOWNLOAD=1 never download certificates (no CT log copies, no issuer downloads)
 #   TIMEOUT       seconds to wait for each connection or download (default 10)
 #   QUIET=1       no progress messages
-#   CT_TIMEOUT    seconds to wait for each crt.sh lookup (default 300; large domains are slow)
+#   CT_TIMEOUT    seconds to wait for each crt.sh domain lookup (default 300; large domains are slow)
+#   DL_TIMEOUT    seconds to wait for each certificate download from crt.sh or a CA (default 60;
+#                 crt.sh often takes 15s or more). Each download is tried 3 times.
 
 P256_ROOTS="${P256_ROOTS:-Amazon Root CA 3|GlobalSign ECC Root CA - R4|e-Szigno Root CA 2017}"
+P256_CAS="${P256_CAS:-WE1}"
 TIMEOUT="${TIMEOUT:-10}"
 TAB="$(printf '\t')"
 
@@ -242,6 +247,45 @@ to_pem() {    # convert a downloaded certificate (PEM, DER or PKCS#7) to PEM
   fi
   [ -s "$2" ]
 }
+dl() { # $1 = URL, $2 = output file; 3 tries, results cached for the run (crt.sh is slow)
+  local key try
+  key="$WORK/cache/$(echo "$1" | cksum | tr -c '0-9' '_')"
+  [ -s "$key" ] && { cp "$key" "$2"; return 0; }
+  [ -e "$key.failed" ] && return 1        # already failed 3 times in this run
+  [ "$HAVE_CURL" = "1" ] || return 1
+  for try in 1 2 3; do
+    if curl -fsSL --max-time "${DL_TIMEOUT:-60}" -o "$2" "$1" 2>/dev/null && [ -s "$2" ]; then
+      mkdir -p "$WORK/cache"; cp "$2" "$key"; return 0
+    fi
+    [ "$try" -lt 3 ] && sleep $((try * 10))   # crt.sh limits how fast it may be called
+  done
+  mkdir -p "$WORK/cache"; : > "$key.failed"
+  return 1
+}
+sig_key() { # $1 = PEM certificate; prints the key type of the CA that SIGNED it, read from the
+            # signature itself: ECDSA r and s are at most 32 bytes for P-256, 48 for P-384, 66 for
+            # P-521; an RSA signature is as long as the key. Works without the CA certificate.
+  openssl x509 -in "$1" -noout -text 2>/dev/null | awk '
+    function hexval(h,   i, v) { v = 0; for (i = 1; i <= length(h); i++) v = v * 16 + index("0123456789abcdef", substr(h, i, 1)) - 1; return v }
+    function byte(i) { return substr(hex, 2 * i - 1, 2) }
+    /Signature Algorithm:/ { alg = tolower($0); hex = ""; on = 1; next }
+    /Signature Value:/     { next }
+    on && /^[ \t]+[0-9a-fA-F][0-9a-fA-F](:[0-9a-fA-F][0-9a-fA-F])*:?[ \t]*$/ { h = tolower($0); gsub(/[ \t:]/, "", h); hex = hex h; next }
+    { on = 0 }
+    END {
+      if (hex == "") exit
+      if (alg ~ /ecdsa/) {
+        p = 2; if (byte(p) == "81") p++          # SEQUENCE header (long form for P-521)
+        p++; if (byte(p) != "02") exit           # INTEGER r
+        p++; rl = hexval(byte(p)); r0 = byte(p + 1); p += rl + 1
+        if (byte(p) != "02") exit                # INTEGER s
+        p++; sl = hexval(byte(p)); s0 = byte(p + 1)
+        if (r0 == "00") rl--; if (s0 == "00") sl--
+        m = (rl > sl) ? rl : sl
+        print (m <= 32) ? "P-256" : (m <= 48) ? "P-384" : (m <= 66) ? "P-521" : ""
+      } else if (alg ~ /rsa/) print "RSA-" length(hex) * 4
+    }'
+}
 with_timeout() { # run a command, killing it after TIMEOUT seconds (no `timeout` on macOS)
   "$@" &
   local pid=$!
@@ -294,22 +338,25 @@ if [ "$total" -gt 0 ] || [ "$nwild" -gt 0 ]; then
   fi
 fi
 
-root_keytype() { # $1 = top certificate of the chain; prints its issuer's key type, or nothing
-  local top="$1" text want aki line file url
-  text="$(openssl x509 -in "$top" -noout -text 2>/dev/null)"
-  want="$(echo "$text" | sed -n 's/^ *Issuer: //p' | head -1)"   # same format as the index
-  aki="$(keyid "$top" "Authority Key Identifier")"
+store_keytype() { # $1 = certificate; prints the key type of its issuer if that is in the trust store
+  local want aki line
+  want="$(openssl x509 -in "$1" -noout -text 2>/dev/null | sed -n 's/^ *Issuer: //p' | head -1)"   # same format as the index
+  aki="$(keyid "$1" "Authority Key Identifier")"
   if [ -n "$aki" ]; then
     line="$(awk -F'\t' -v k="$aki" '$2==k{print $3; exit}' "$INDEX")"
     [ -n "$line" ] && { echo "$line"; return; }
   fi
-  line="$(awk -F'\t' -v s="$want" '$1==s{print $3; exit}' "$INDEX")"
+  awk -F'\t' -v s="$want" '$1==s{print $3; exit}' "$INDEX"
+}
+root_keytype() { # $1 = top certificate of the chain; prints its issuer's key type, or nothing
+  local top="$1" line file url
+  line="$(store_keytype "$top")"
   [ -n "$line" ] && { echo "$line"; return; }
   if [ "$HAVE_CURL" = "1" ]; then
     url="$(aia_url "$top")"
     if [ -n "$url" ]; then
       file="$WORK/dl-$RANDOM"
-      if curl -fsSL --max-time "$TIMEOUT" -o "$file.raw" "$url" 2>/dev/null && to_pem "$file.raw" "$file.pem"; then
+      if dl "$url" "$file.raw" && to_pem "$file.raw" "$file.pem"; then
         keytype "$file.pem"; return
       fi
     fi
@@ -318,8 +365,9 @@ root_keytype() { # $1 = top certificate of the chain; prints its issuer's key ty
 
 # ---- evaluate a chain -------------------------------------------------------
 evaluate() { # $1 = name, $2 = checked_from, $3 = notes to start with; uses the certs array
-  local name="$1" from="$2" notes="$3" leaf top i ca rootname rootkey known p256="" status
+  local name="$1" from="$2" notes="$3" leaf top i ca issuer ikey rootname rootkey known p256="" status
   leaf="${certs[0]}"; top="${certs[${#certs[@]}-1]}"
+  issuer="$(ca_label "$(iss "$leaf")")"
   status="OK"
 
   # 1. CA certificates in the chain (sent by the server, or downloaded)
@@ -332,20 +380,45 @@ evaluate() { # $1 = name, $2 = checked_from, $3 = notes to start with; uses the 
     i=$((i + 1))
   done
 
-  # 2. The root (unless the chain already ends in a self-signed root)
-  if [ "$(subj "$top")" = "$(iss "$top")" ] && [ "${#certs[@]}" -gt 1 ]; then
-    rootname="$(subj "$top")"; rootkey="$(keytype "$top")"
-  else
-    rootname="$(iss "$top")"
-    rootkey="$(root_keytype "$top")"
-    if [ "$rootkey" = "P-256" ]; then
-      status="FIX NEEDED"; p256="${p256:+$p256; }$(ca_label "$rootname") (root)"
-    fi
-    [ -n "$rootkey" ] || rootkey="not found"
+  # 2. The issuing CA's key, read from the server certificate's own signature. This needs no
+  #    other certificate, so it also works when the CA certificate was not sent or downloaded.
+  ikey="$(sig_key "$leaf")"
+  if [ "$ikey" = "P-256" ] && [ "$status" != "FIX NEEDED" ]; then
+    status="FIX NEEDED"; p256="$issuer (issuing CA; P-256 signature)"
   fi
 
-  # 3. Fallback: known P-256 root names
-  known="$(echo "$rootname" | grep -oE "(CN|OU)=($P256_ROOTS)(,|$)" | head -1 | sed 's/^[A-Z]*=//; s/,$//')"
+  # 3. The root
+  if [ "${#certs[@]}" -eq 1 ] && [ "$(subj "$leaf")" != "$(iss "$leaf")" ]; then
+    # only the server certificate is available. If its issuer is in the trust store, it is the root.
+    rootkey="$(store_keytype "$leaf")"
+    if [ -n "$rootkey" ]; then
+      rootname="$(ca_label "$(iss "$leaf")")"
+      case "$rootkey" in P-256*) [ "$status" = "FIX NEEDED" ] || { status="FIX NEEDED"; p256="$rootname (root)"; } ;; esac
+    else
+      rootname="not checked"
+    fi
+    if [ -z "$rootkey" ] && [ "$status" != "FIX NEEDED" ]; then
+      status="CHECK BY HAND"
+      notes="${notes:+$notes }Issuing CA key is ${ikey:-unknown} (read from the certificate signature), but its CA certificate could not be downloaded, so the root was not checked: check the root against advisory section 4."
+    fi
+  else
+    if [ "$(subj "$top")" = "$(iss "$top")" ] && [ "${#certs[@]}" -gt 1 ]; then
+      rootname="$(subj "$top")"; rootkey="$(keytype "$top")"
+    else
+      rootname="$(iss "$top")"
+      rootkey="$(root_keytype "$top")"
+      # not in the trust store and not downloadable: read the root's key from the signature on
+      # the top CA certificate, which the root made
+      [ -n "$rootkey" ] || { rootkey="$(sig_key "$top")"; [ -n "$rootkey" ] && rootkey="$rootkey (from signature)"; }
+      case "$rootkey" in P-256*)
+        status="FIX NEEDED"; p256="${p256:+$p256; }$(ca_label "$rootname") (root)" ;; esac
+      [ -n "$rootkey" ] || rootkey="not found"
+    fi
+    rootname="$(ca_label "$rootname")"
+  fi
+
+  # 4. Fallback: known P-256 root names
+  known="$(echo "$(iss "$top")" | grep -oE "(CN|OU)=($P256_ROOTS)(,|$)" | head -1 | sed 's/^[A-Z]*=//; s/,$//')"
   if [ -n "$known" ] && [ "$status" != "FIX NEEDED" ]; then
     status="FIX NEEDED"; p256="$known (root, known by name)"
   fi
@@ -356,18 +429,32 @@ evaluate() { # $1 = name, $2 = checked_from, $3 = notes to start with; uses the 
     notes="Reissue from a P-384 or RSA CA chain before 15 Dec 2026 (stop renewing from this CA). ${notes}"
   fi
 
-  emit "$status" "$name" "$from" "$(isodate "$leaf")" "$(keytype "$leaf")" "$(ca_label "$(iss "$leaf")")" \
-       "$(ca_label "$rootname")" "$rootkey" "$p256" "$(ct_cas "${name%:*}")" "${notes% }"
+  emit "$status" "$name" "$from" "$(isodate "$leaf")" "$(keytype "$leaf")" "$issuer" \
+       "$rootname" "$rootkey" "$p256" "$(ct_cas "${name%:*}")" "${notes% }"
 }
 
-ct_copy() { # $1 = crt.sh id, $2 = work dir; downloads that certificate and its issuing CA; sets certs
+not_downloaded() { # $1 name, $2 checked_from, $3 issuing CA label, $4 crt.sh id, $5 extra note
+  # The certificate could not be downloaded from crt.sh, but the CT search gave its issuing CA's name.
+  local cn="${3% (*}"
+  if echo "$cn" | grep -qxE "$P256_CAS"; then
+    emit "FIX NEEDED" "$1" "$2" "" "" "$3" "" "" "$cn (known P-256 issuing CA, by name)" "$(ct_cas "${1%:*}")" \
+      "Reissue from a P-384 or RSA CA chain before 15 Dec 2026 (stop renewing from this CA). Certificate (crt.sh id $4) could not be downloaded, so this is from the CA's name. $5"
+  else
+    emit "CHECK BY HAND" "$1" "$2" "" "" "$3" "" "" "" "$(ct_cas "${1%:*}")" \
+      "Could not download this certificate (crt.sh id $4) from crt.sh after 3 tries: re-run later, or check this CA against advisory section 4. $5"
+  fi
+}
+
+ct_copy() { # $1 = crt.sh id, $2 = work dir; downloads that certificate and, if it can, its issuing
+            # CA; sets certs. Fails only if the certificate itself cannot be downloaded.
   local id="$1" tmp="$2" url
   certs=()
-  [ "$HAVE_CURL" = "1" ] && [ -n "$id" ] || return 1
-  curl -fsSL --max-time "$TIMEOUT" -o "$tmp/leaf.raw" "https://crt.sh/?d=$id" 2>/dev/null && to_pem "$tmp/leaf.raw" "$tmp/01.pem" || return 1
+  [ -n "$id" ] || return 1
+  dl "https://crt.sh/?d=$id" "$tmp/leaf.raw" && to_pem "$tmp/leaf.raw" "$tmp/01.pem" || return 1
+  certs=("$tmp/01.pem")
   url="$(aia_url "$tmp/01.pem")"
-  [ -n "$url" ] && curl -fsSL --max-time "$TIMEOUT" -o "$tmp/ca.raw" "$url" 2>/dev/null && to_pem "$tmp/ca.raw" "$tmp/02.pem" || return 1
-  certs=("$tmp/01.pem" "$tmp/02.pem")
+  [ -n "$url" ] && dl "$url" "$tmp/ca.raw" && to_pem "$tmp/ca.raw" "$tmp/02.pem" && certs+=("$tmp/02.pem")
+  return 0
 }
 
 # ---- failed CT lookups ---------------------------------------------------------
@@ -389,8 +476,7 @@ while IFS="$TAB" read -r w wca wid; do
   if ct_copy "$wid" "$tmp"; then
     evaluate "$w" "CT log copy (wildcard)" "Find the servers that use this wildcard certificate (crt.sh id $wid)."
   else
-    emit "CHECK BY HAND" "$w" "CT log copy (wildcard)" "" "" "$wca" "" "" "" "$(ct_cas "$w")" \
-         "Could not download the certificate (crt.sh id $wid) or its issuing CA: check this CA against advisory section 4, and find the servers that use it."
+    not_downloaded "$w" "CT log copy (wildcard)" "$wca" "$wid" "Find the servers that use this wildcard certificate."
   fi
 done < "$WILDCARDS"
 
@@ -405,6 +491,11 @@ while read -r target; do
   with_timeout fetch_chain "$host" "$port" "$tmp/raw"
   split_pem "$tmp/raw" "$tmp"
   certs=(); for f in "$tmp"/*.pem; do [ -s "$f" ] && certs+=("$f"); done
+  # a server that sends only its own certificate: download its issuing CA, as browsers do
+  if [ "${#certs[@]}" -eq 1 ] && [ "$(subj "${certs[0]}")" != "$(iss "${certs[0]}")" ] && [ -z "$(store_keytype "${certs[0]}")" ]; then
+    url="$(aia_url "${certs[0]}")"
+    [ -n "$url" ] && dl "$url" "$tmp/ca.raw" && to_pem "$tmp/ca.raw" "$tmp/99.pem" && certs+=("$tmp/99.pem")
+  fi
   label="$host"; [ "$port" = "443" ] || label="$host:$port"
   ct_by_ca "$host" > "$tmp/cas"
   served=""
@@ -428,8 +519,7 @@ while read -r target; do
     if ct_copy "$id" "$tmp/ct"; then
       evaluate "$label" "$from" "${why} (crt.sh id $id)"
     else
-      emit "CHECK BY HAND" "$label" "$from" "" "" "$ca" "" "" "" "$(ct_cas "$host")" \
-        "Could not download this certificate (crt.sh id $id) or its issuing CA: check this CA against advisory section 4. ${why}"
+      not_downloaded "$label" "$from" "$ca" "$id" "$why"
     fi
   done < "$tmp/cas"
 done < "$TARGETS"
