@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Check-P256Chain.ps1  v1.1  (IT Advisory ITA-2026-12-01)
+    Check-P256Chain.ps1  v2.0  (IT Advisory ITA-2026-12-01)
     Checks public TLS certificate chains for CA certificates with a P-256 key
     (Chrome distrust from 15 March 2027) and reports certificate expiry.
 
@@ -13,9 +13,11 @@
     downloads missing issuer certificates (Authority Information Access), as browsers do.
     As a fallback the root's name is compared with the known P-256 roots in -P256Roots.
 
-    Output: one object per host, with the same columns as check-p256-chain.sh:
-      Host, LeafExpiry, LeafKey, IssuingCA, RootCA, RootKey, P256CAInChain, Detail
-    P256CAInChain is YES (fix needed), no, or CHECK (root could not be verified).
+    Output: one object per host, OK and not OK, sorted worst first, with the same columns as
+    check-p256-chain.sh:
+      Status, Name, CheckedFrom, Expires, ServerKey, IssuingCA, RootCA, RootKey, P256CAFound, CTLogCAs, Notes
+    Status is FIX NEEDED, CHECK BY HAND, NOT CHECKED (could not connect) or OK.
+    CTLogCAs is always empty here: Certificate Transparency lookups (--domain) are in the bash script only.
 
     Needs: Windows PowerShell 5.1 (.NET Framework 4.7.2+) or PowerShell 7+ (Windows, macOS, Linux).
     No modules or extra tools.
@@ -57,9 +59,24 @@ begin {
         return $Cert.PublicKey.Oid.FriendlyName
     }
 
-    function Get-CN([string] $Name) {
-        if ($Name -match '(?:^|,\s*)CN=("[^"]*"|[^,]*)') { return $Matches[1].Trim('"') }
-        return $Name
+    function Get-CALabel([string] $Name) {
+        # "CN=WE1, O=Google Trust Services, C=US" -> "WE1 (Google Trust Services)"
+        $cn = ''; $o = ''; $ou = ''
+        if ($Name -match '(?:^|,\s*)CN=("[^"]*"|[^,]*)') { $cn = $Matches[1].Trim('"') }
+        if ($Name -match '(?:^|,\s*)O=("[^"]*"|[^,]*)')  { $o  = $Matches[1].Trim('"') }
+        if ($Name -match '(?:^|,\s*)OU=("[^"]*"|[^,]*)') { $ou = $Matches[1].Trim('"') }
+        $label = $cn
+        if (-not $label -or ($ou -and $cn -eq $o)) { $label = if ($ou) { $ou } else { $cn } }
+        if (-not $label) { $label = $o }
+        if ($o -and $o -ne $label) { $label = "$label ($o)" }
+        return $label
+    }
+
+    function New-Row($Status, $Name, $From, $Expires, $ServerKey, $Issuing, $Root, $RootKey, $P256, $Notes) {
+        [pscustomobject]@{
+            Status = $Status; Name = $Name; CheckedFrom = $From; Expires = $Expires; ServerKey = $ServerKey
+            IssuingCA = $Issuing; RootCA = $Root; RootKey = $RootKey; P256CAFound = $P256; CTLogCAs = ''; Notes = $Notes
+        }
     }
 
     function Get-Chain([string] $HostName, [int] $Port) {
@@ -104,6 +121,7 @@ begin {
     }
 
     $rootPattern = '(' + (($P256Roots | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')'
+    $rows = New-Object System.Collections.Generic.List[object]
 }
 
 process {
@@ -112,26 +130,27 @@ process {
         $t = $t.Trim()
         $hostName = $t; $port = 443
         if ($t -match '^(.+):(\d+)$') { $hostName = $Matches[1]; $port = [int]$Matches[2] }
-        $label = "${hostName}:$port"
+        $label = if ($port -eq 443) { $hostName } else { "${hostName}:$port" }
+        Write-Host "Checking $label" -ForegroundColor DarkGray
 
         try { $result = Get-Chain $hostName $port }
         catch {
-            [pscustomobject]@{ Host = $label; LeafExpiry = 'ERROR'; LeafKey = ''; IssuingCA = ''; RootCA = ''; RootKey = ''
-                               P256CAInChain = ''; Detail = "could not connect or no certificate returned: $($_.Exception.Message)" }
+            $rows.Add((New-Row 'NOT CHECKED' $label 'server not reachable' '' '' '' '' '' '' `
+                "Could not connect within ${TimeoutSeconds}s or no certificate returned ($($_.Exception.Message)). Check the name and port, or run from a network that reaches it."))
             continue
         }
 
         $certs = @($result.Certs)
         $leaf = $certs[0]
         $top = $certs[$certs.Count - 1]
-        $flag = 'no'; $detail = @()
+        $status = 'OK'; $p256 = @(); $notes = ''
 
         # Every CA certificate in the chain (intermediates, cross-signs and the root if it was reached)
         for ($i = 1; $i -lt $certs.Count; $i++) {
             if ((Get-KeyType $certs[$i]) -eq 'P-256') {
-                $flag = 'YES'
-                $kind = if ($certs[$i].Subject -eq $certs[$i].Issuer) { 'P-256 root' } else { 'P-256 CA' }
-                $detail += "${kind}: $(Get-CN $certs[$i].Subject)"
+                $status = 'FIX NEEDED'
+                $kind = if ($certs[$i].Subject -eq $certs[$i].Issuer) { ' (root)' } else { '' }
+                $p256 += "$(Get-CALabel $certs[$i].Subject)$kind"
             }
         }
 
@@ -141,22 +160,26 @@ process {
 
         # Fallback: known P-256 root names
         # the name may be in CN or OU (GlobalSign ECC Root CA - R4 has it in OU)
-        if ($flag -ne 'YES' -and $rootName -match "(?:^|,\s*)(?:CN|OU)=$rootPattern(?:,|$)") {
-            $flag = 'YES'; $detail += "known P-256 root: $($Matches[1])"
+        if ($status -ne 'FIX NEEDED' -and $rootName -match "(?:^|,\s*)(?:CN|OU)=$rootPattern(?:,|$)") {
+            $status = 'FIX NEEDED'; $p256 += "$($Matches[1]) (root, known by name)"
         }
-        if (-not $reachedRoot -and $flag -eq 'no') {
-            $flag = 'CHECK'; $detail += 'root not in trust store and not downloadable; check manually'
+        if (-not $reachedRoot -and $status -eq 'OK') {
+            $status = 'CHECK BY HAND'
+            $notes = "Root CA not in this computer's trust store and could not be downloaded: check it against advisory section 4."
+        }
+        if ($status -eq 'FIX NEEDED') {
+            $notes = 'Reissue from a P-384 or RSA CA chain before 15 Dec 2026 (stop renewing from this CA).'
         }
 
-        [pscustomobject]@{
-            Host          = $label
-            LeafExpiry    = $leaf.NotAfter.ToUniversalTime().ToString('yyyy-MM-dd HH:mm') + ' UTC'
-            LeafKey       = Get-KeyType $leaf
-            IssuingCA     = $leaf.Issuer
-            RootCA        = $rootName
-            RootKey       = $rootKey
-            P256CAInChain = $flag
-            Detail        = ($detail -join ' | ')
-        }
+        $rows.Add((New-Row $status $label 'live server' $leaf.NotAfter.ToUniversalTime().ToString('yyyy-MM-dd') `
+            (Get-KeyType $leaf) (Get-CALabel $leaf.Issuer) (Get-CALabel $rootName) $rootKey ($p256 -join '; ') $notes))
     }
+}
+
+end {
+    # Worst first, then by name
+    $rank = @{ 'FIX NEEDED' = 1; 'CHECK BY HAND' = 2; 'NOT CHECKED' = 3; 'OK' = 4 }
+    $rows | Sort-Object @{ Expression = { $rank[$_.Status] } }, Name
+    $counts = ($rows | Group-Object Status | ForEach-Object { "$($_.Name): $($_.Count)" }) -join ', '
+    Write-Host "Done: $($rows.Count) hosts. $counts" -ForegroundColor DarkGray
 }
