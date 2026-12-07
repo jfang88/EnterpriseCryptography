@@ -1,7 +1,7 @@
 # IT Advisory: Chrome Distrust of P-256 Certificate Authorities
 
 **Advisory ID:** ITA-2026-12-01  
-**Date:** 5 December 2026 (updated 6 December 2026: CT log search guidance in Step 1; SSL VPN portals in scope)  
+**Date:** 5 December 2026 (updated 7 December 2026: CT log search guidance in Step 1; SSL VPN portals in scope; CA notification and unnamed CAs in section 4)  
 **Owner:** Security Architecture  
 **Audience:** IT operations, infrastructure, cloud, web and API teams  
 **Status:** For action  
@@ -82,6 +82,10 @@ Chrome has told the affected CAs but has **not published a list**. The table bel
 
 Reported scale: 8 of 43 CA owners in Chrome's program, 3 roots, about 330 subordinate CA certificates, and roughly a quarter of all public TLS certificates trusted by Chrome.
 
+**Only 6 of the 8 affected CA owners are named above.** The other two have not been identified publicly, so run the chain check in section 5 even if your CA is not in this table.
+
+**Affected CAs will contact their subscribers** (the account holders who ordered the certificates). Make sure the contact email on each CA account reaches a monitored mailbox, but do not wait for that notice before checking.
+
 **Reported as not affected:** Let's Encrypt (its ECDSA intermediates use P-384), and DigiCert (based on limited evidence; confirm with the chain check).
 
 ---
@@ -157,7 +161,7 @@ An automatically renewed certificate from an affected CA will **keep being reiss
 
 ## 6. Register (to be completed by teams)
 
-Copy this table into the team's tracker, or return it to Security Architecture.
+Copy this table into the team's tracker, or return it to CM/Security.
 
 | Hostname | Owner team | Exposure (external / extranet / internal) | Browser users? (Y/N) | Public CA (issuer) | Issuing intermediate | P-256 CA in chain? | Expiry date | Renewal (auto / manual) | Action | Target date | Done |
 |---|---|---|---|---|---|---|---|---|---|---|---|
