@@ -1,7 +1,7 @@
 # IT Advisory: Chrome Distrust of P-256 Certificate Authorities
 
 **Advisory ID:** ITA-2026-12-01  
-**Date:** 5 December 2026 (updated 7 December 2026: CT log search guidance in Step 1; SSL VPN portals in scope; CA notification and unnamed CAs in section 4; check scripts now separate files, also check the root CA's key, PowerShell version added)  
+**Date:** 5 December 2026 (updated 7 December 2026: CT log search guidance in Step 1; SSL VPN portals in scope; CA notification and unnamed CAs in section 4; check scripts now separate files, also check the root CA's key, PowerShell version added; script v2.0 lists every certificate with a plain status, worst first, and checks unreachable hosts from the CT logs)  
 **Owner:** Security Architecture  
 **Audience:** IT operations, infrastructure, cloud, web and API teams  
 **Status:** For action  
@@ -145,13 +145,21 @@ For several domains, put them in a text file, one per line (blank lines and `#` 
 ./check-p256-chain.sh --domains-file domains.txt > p256-results.csv
 ```
 
-crt.sh is often slow or busy for large domains. The script retries each lookup three times, waiting up to 5 minutes each time. If a lookup still fails, the CSV gets an **ERROR row saying which certificates are missing**: the results for that domain are incomplete, so re-run later. Alternatively, open `https://crt.sh/?q=%25.example.com&output=json&exclude=expired` in a browser, save the page, and check from the saved file:
+crt.sh is often slow or busy for large domains. The script retries each lookup three times, waiting up to 5 minutes each time. If a lookup still fails, the CSV gets a **NOT CHECKED row saying which certificates are missing**: the results for that domain are incomplete, so re-run later. Alternatively, open `https://crt.sh/?q=%25.example.com&output=json&exclude=expired` in a browser, save the page, and check from the saved file:
 
 ```bash
 ./check-p256-chain.sh --ct-json saved.json > p256-results.csv
 ```
 
-Wildcard certificates (`*.example.com`) have no single server to connect to, so the script checks the copy of each wildcard certificate held in the Certificate Transparency logs, with its issuing CA, and reports YES, no or CHECK as for any host. Those rows start with `WILDCARD` in the `detail` column. A YES means the CA that issued the wildcard is affected: find the hostnames that use it (load balancer, CDN or server configuration) and fix them all. Names that only exist internally, or no longer resolve, come back as `ERROR`.
+The results list **every** certificate found, OK and not OK, one row per hostname, with `FIX NEEDED` rows first. Open the CSV in Excel and filter on the `status` column. The `checked_from` column says how each row was checked:
+
+- **live server:** the script connected to the host and read the chain it sends.
+- **CT log copy (server not reachable):** the host could not be reached from where the script ran (for example an internal, firewalled or retired host, or one on AWS or Google Cloud that only answers on a private network). The script checked the newest certificate for that name in the Certificate Transparency logs instead. The verdict is for the certificate as issued; confirm where it is deployed.
+- **CT log copy (wildcard):** wildcard certificates (`*.example.com`) have no single server to connect to, so the newest wildcard certificate from each CA is checked from the CT logs. A `FIX NEEDED` wildcard means the CA that issued it is affected: find the servers, load balancers and CDNs that use it and fix them all.
+
+The `ct_log_cas` column lists every CA with an unexpired certificate for that name, so you can see when a hostname has certificates from more than one provider.
+
+**Why crt.sh in a browser shows more names than the CSV:** the crt.sh web page includes **expired** certificates unless you add `&exclude=expired`; the script checks only unexpired ones. crt.sh also lists each certificate several times (precertificate and final certificate) and shows names from other domains when a certificate covers several. If a current hostname is missing from the CSV, check for a `NOT CHECKED` row saying the crt.sh lookup failed, and make sure you have script v2.0 or later.
 
 For many hostnames from a file, one per line:
 
@@ -218,28 +226,32 @@ Both scripts are in the repository next to this advisory. Download the one for y
 |---|---|---|
 | **File** | [`check-p256-chain.sh`](check-p256-chain.sh) | [`Check-P256Chain.ps1`](Check-P256Chain.ps1) |
 | **Needs** | `bash` 3.2 or later (the macOS default is fine), `openssl` (OpenSSL 1.1.1+, 3.x, or the LibreSSL that ships with macOS), and the standard `awk`, `sed`, `grep`, `mktemp` | Windows PowerShell 5.1 (built into Windows 10/11 and Server 2016+) or PowerShell 7+. Nothing else. |
-| **Optional** | `curl`, for `--domain` and to download a root CA that the local trust store does not have | — |
+| **Optional** | `curl` (built into macOS), for `--domain`, the CT log copies of unreachable and wildcard hosts, and to download a root CA that the local trust store does not have | — |
 | **Setup** | `chmod +x check-p256-chain.sh` | If scripts are blocked: `Unblock-File .\Check-P256Chain.ps1`, or run `powershell -ExecutionPolicy Bypass -File .\Check-P256Chain.ps1 <host>` |
 | **Network** | Outbound TCP to each host's TLS port (usually 443), plus HTTP to CA download addresses if `curl` is used. No TLS-inspecting proxy in the path. | Same; Windows itself downloads missing CA certificates. |
 
-Both produce the same columns:
+Both produce the same columns, one row per hostname or wildcard name, sorted `FIX NEEDED` first, then `CHECK BY HAND`, `NOT CHECKED` and `OK`. A summary count is shown on screen at the end.
 
 | Column | Meaning |
 |---|---|
-| `host` | Hostname and port checked |
-| `leaf_expiry` | When the server certificate expires |
-| `leaf_key` | Server certificate key type (P-256 here is fine on its own) |
-| `issuing_ca` | The CA that issued the server certificate |
+| `status` | **FIX NEEDED**: a CA in the chain has a P-256 key; reissue. **CHECK BY HAND**: the root CA could not be found, so check it against section 4. **NOT CHECKED**: could not connect and no CT log copy could be downloaded, or the crt.sh lookup failed. **OK**: no P-256 CA in the chain; no action |
+| `name` | Hostname (with `:port` if not 443), or `*.` wildcard name |
+| `checked_from` | `live server`, `CT log copy (server not reachable)` or `CT log copy (wildcard)` (see Step 2) |
+| `expires` | Expiry date of the certificate checked (YYYY-MM-DD) |
+| `server_key` | Server certificate key type (P-256 here is fine on its own) |
+| `issuing_ca` | The CA that issued the server certificate, as "name (organisation)", e.g. `WE1 (Google Trust Services)` |
 | `root_ca`, `root_key` | The root the chain ends at, and its key type (`not found` if it could not be located) |
-| `p256_ca_in_chain` | **YES**: a CA in the chain has a P-256 key, fix needed. **no**: chain is fine. **CHECK**: the root could not be found, so check by hand. **ERROR**: could not connect within `TIMEOUT` seconds (default 10) |
-| `detail` | Which CA triggered YES or CHECK. Rows starting `WILDCARD` were checked from the Certificate Transparency log copy of a wildcard certificate, not by connecting: find the hosts that use it |
+| `p256_ca_found` | The CA certificate(s) with a P-256 key: the reason for `FIX NEEDED` |
+| `ct_log_cas` | Every CA with an unexpired certificate for this name in the CT logs (`--domain` only; empty in PowerShell) |
+| `notes` | What to do next |
 
 Example output:
 
 ```
-host,leaf_expiry,leaf_key,issuing_ca,root_ca,root_key,p256_ca_in_chain,detail
-shop.example.com:443,Feb 20 10:11:12 2027 GMT,P-256,CN=WE1;O=Google Trust Services;C=US,CN=GTS Root R4;O=Google Trust Services LLC;C=US,P-384,YES,P-256 CA sent: WE1
-api.example.com:443,Mar 2 08:00:00 2027 GMT,P-256,CN=E7;O=Let's Encrypt;C=US,CN=ISRG Root X2;O=Internet Security Research Group;C=US,P-384,no,
+status,name,checked_from,expires,server_key,issuing_ca,root_ca,root_key,p256_ca_found,ct_log_cas,notes
+"FIX NEEDED","shop.example.com","live server","2027-02-20","P-256","WE1 (Google Trust Services)","GTS Root R4 (Google Trust Services LLC)","P-384","WE1 (Google Trust Services)","WE1 (Google Trust Services)","Reissue from a P-384 or RSA CA chain before 15 Dec 2026 (stop renewing from this CA)."
+"FIX NEEDED","app.example.com","CT log copy (server not reachable)","2027-01-30","P-256","Amazon ECDSA 256 M02 (Amazon)","Amazon Root CA 3 (Amazon)","P-256","Amazon ECDSA 256 M02 (Amazon); Amazon Root CA 3 (Amazon) (root)","Amazon ECDSA 256 M02 (Amazon)","Reissue from a P-384 or RSA CA chain before 15 Dec 2026 (stop renewing from this CA). Server not reachable from here (internal, firewalled or retired?). Checked its newest CT log certificate (crt.sh id 123456789): confirm where it is deployed."
+"OK","api.example.com","live server","2027-03-02","P-256","E7 (Let's Encrypt)","ISRG Root X2 (Internet Security Research Group)","P-384","","E7 (Let's Encrypt); R13 (Let's Encrypt)",""
 ```
 
 How the root is checked: servers usually do not send the root CA, so the scripts look it up in the computer's trust store, or download it from the address in the certificate, and check the root's own key. This catches any P-256 root, including roots of the two affected CA owners not yet named. As a fallback, a chain ending at one of the three known P-256 roots is flagged by name; if Chrome publishes more, add them to `P256_ROOTS` (bash) or `-P256Roots` (PowerShell).
@@ -248,8 +260,8 @@ Limits:
 
 - The bash script checks the chain the server **sends** plus the root. The PowerShell script checks the chain **Windows builds**, which can differ slightly when CAs are cross-signed. Chrome builds its own path; with cross-signed chains it may not match either.
 - It reports what one server returns. Behind a load balancer or CDN with several certificates, check each hostname and region.
-- The bash script (v1.4) was tested on Linux against test chains with P-256, P-384 and RSA roots and intermediates, an unreachable host, a silent host, and `--domain` / `--domains-file` with wildcard certificates (against a stand-in for crt.sh); its trust-store reading was checked against a real system store, which holds exactly the three P-256 roots listed in section 4. It uses only tools built into macOS but has not yet been run on a Mac. The PowerShell script has not yet been run. Check the first results of each against a browser's certificate viewer.
-- `--domain` relies on crt.sh. A failed lookup is reported as an ERROR row, never as "no certificates"; if you see one, re-run later or use `--ct-json`.
+- The bash script (v2.0) was tested on Linux against test chains with P-256, P-384 and RSA roots and intermediates, an unreachable host, a silent host, and `--domain` / `--domains-file` with wildcard certificates, unreachable hosts checked from the CT log copy, failed crt.sh lookups and a 400-certificate domain (against a stand-in for crt.sh, not the real site); its trust-store reading was checked against a real system store, which holds exactly the three P-256 roots listed in section 4. It uses only tools built into macOS but has not yet been run on a Mac. The PowerShell script has not yet been run. Check the first results of each against a browser's certificate viewer.
+- `--domain` relies on crt.sh. A failed lookup is reported as a NOT CHECKED row, never as "no certificates"; if you see one, re-run later or use `--ct-json`.
 
 ---
 
