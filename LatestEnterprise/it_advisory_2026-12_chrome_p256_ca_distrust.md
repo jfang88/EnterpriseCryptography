@@ -1,7 +1,7 @@
 # IT Advisory: Chrome Distrust of P-256 Certificate Authorities
 
 **Advisory ID:** ITA-2026-12-01  
-**Date:** 5 December 2026  
+**Date:** 5 December 2026 (updated 6 December 2026: CT log search guidance in Step 1; SSL VPN portals in scope)  
 **Owner:** Security Architecture  
 **Audience:** IT operations, infrastructure, cloud, web and API teams  
 **Status:** For action  
@@ -18,6 +18,8 @@ Google Chrome will stop trusting **public TLS certificates whose chain includes 
 1. **Externally facing systems:** public websites, customer portals, login pages, and APIs called from browsers.
 2. **Extranet systems** we provide to external users or partner systems, **including those reached over leased lines or private links**. The network path makes no difference; what matters is that the certificate comes from a public CA and the user opens it in Chrome or Edge.
 3. **Internal sites that use a public CA certificate** instead of one from our internal PKI. Staff using Chrome are affected in the same way.
+
+Easy to miss: **remote-access and SSL VPN web portals** (for example the browser login page of a Palo Alto GlobalProtect, Fortinet, Cisco AnyConnect / Secure Client, Ivanti or Citrix gateway) usually carry a public CA certificate and are opened in Chrome or Edge, so they are in scope. Other appliance web interfaces reached in a browser over a public certificate are in scope too.
 
 **Priority:** sites used through a browser first. Extranet and partner connections that are system-to-system only (no browser) are not affected by Chrome's rule, but confirm with the partner: their software may use a trust store that later follows Chrome.
 
@@ -38,6 +40,7 @@ This is a decision by the Chrome Root Program, announced on 3 December 2026. It 
 > | **Client certificates, code signing, S/MIME (email), document signing** | The rule covers TLS server certificates only. |
 > | **SSH keys and SSH connections** | Not certificates in a public CA chain. |
 > | **TLS key exchange settings** (for example `X25519MLKEM768`) | Key exchange is separate from the certificate chain. No change. |
+> | **VPN tunnels (IPsec, and VPN client apps)** | The tunnel and the client app use their own trust settings, not Chrome's. **But the VPN gateway's web portal, if opened in a browser, is in scope** (section 1). |
 > | **Encryption at rest, KMS and HSM keys** | Unrelated to TLS certificate chains. |
 > | **Firefox and Safari** | No distrust date announced. Mozilla is evaluating. |
 > | **Non-browser clients** (applications, Java, .NET, `curl`, partner B2B integrations) | They use their own or the operating system's trust store, not Chrome's. |
@@ -50,7 +53,7 @@ This is a decision by the Chrome Root Program, announced on 3 December 2026. It 
 
 A certificate is affected when **all** of these are true:
 
-1. It is a **public TLS server certificate** (website, API, portal, login page) issued by a public CA. This includes extranet and leased-line services and internal sites if they use a public CA certificate.
+1. It is a **public TLS server certificate** (website, API, portal, login page, SSL VPN or remote-access web portal) issued by a public CA. This includes extranet and leased-line services and internal sites if they use a public CA certificate.
 2. It is **opened in Chrome or Edge**, by staff, customers, or partner users.
 3. **Any CA certificate in its chain** (intermediate, cross-certificate, or root) has a **P-256 key**.
 
@@ -94,7 +97,16 @@ Reported scale: 8 of 43 CA owners in Chrome's program, 3 roots, about 330 subord
 Find every public TLS certificate your team owns on externally facing systems, extranet services (including those reached over leased lines or private links), and internal sites that use a public CA certificate. Places to look:
 
 - Certificate management platform or CMDB, where it exists.
-- **Certificate Transparency logs** list every public certificate issued for our domains, including ones we have forgotten. Search each domain at `https://crt.sh/?q=%25.example.com` (replace `example.com`; `%25` is a wildcard).
+- **Certificate Transparency (CT) logs** list every public certificate issued for our domains, including ones we have forgotten. Search by **registered domain, not hostname**: one wildcard search returns certificates for every host under that domain. For each domain (replace `example.com`):
+  - `https://crt.sh/?q=%25.example.com&exclude=expired` finds all subdomains (`%25` is the `%` wildcard).
+  - `https://crt.sh/?q=example.com&exclude=expired` finds the bare domain itself, which the wildcard search may not return.
+
+  Search **every domain we own**, not just the main one: country domains (`.co.uk`, `.com.au`), brand and product domains, acquired companies' domains, and domains used only for extranet or partner services. Things to know about the results:
+  - **Wildcard certificates hide hostnames.** A `*.example.com` certificate appears once; find which servers, load balancers and CDNs have it installed.
+  - **The issuer column shows the CA.** Scan it for the CAs in section 4 to find likely-affected certificates first.
+  - **CT shows what was issued, not what is deployed or the chain a server sends.** Still run the Step 2 check against each live host.
+  - **Large domains can time out on crt.sh.** Search one level down (for example `%25.api.example.com`) or use the CT search in your CA's or CDN's console.
+  - **Internal hostnames on public certificates show up here too,** which helps find in-scope internal sites. Those names are already public.
 - Cloud consoles: AWS Certificate Manager, Azure Key Vault and App Service, Google Cloud Certificate Manager.
 - CDN, WAF and edge providers: Cloudflare (SSL/TLS > Edge Certificates), Akamai, Azure Front Door, AWS CloudFront.
 - Load balancers, API gateways and web servers that hold their own certificates.

@@ -217,11 +217,11 @@ ul{margin:0}.rise{animation:none!important}
 <h2>Find, check, record</h2>
 </div>
 <div class="row">
-<div class="card rise" style="--i:0"><h3>1 · Find</h3><p class="label">Certificate Transparency logs: <b>crt.sh/?q=%25.ourdomain.com</b>. Cloud consoles (ACM, Key Vault, Certificate Manager), CDN and WAF, load balancers, API gateways, SaaS hosts.</p></div>
+<div class="card rise" style="--i:0"><h3>1 · Find</h3><p class="label">Search Certificate Transparency logs <b>by domain, not hostname</b>, for every domain we own: country, brand, acquired and extranet domains. Then cloud consoles, CDN, load balancers, SaaS hosts.</p></div>
 <div class="card rise" style="--i:1"><h3>2 · Check</h3><p class="label">Run the advisory’s read-only script. It reports expiry, issuing CA, and any P-256 CA in the chain. Run it from a host on the real network path, not through a TLS-inspecting proxy.</p></div>
 <div class="card rise" style="--i:2"><h3>3 · Record</h3><p class="label">Fill in the register: hostname, owner, exposure, browser users, CA, intermediate, P-256 in chain, expiry, renewal method, action, target date.</p></div>
 </div>
-<div class="code"><p style="font-family:'Courier New', monospace; font-size:26px; color:#F6F5F1">./check-p256-chain.sh www.example.com<br>xargs ./check-p256-chain.sh &lt; hostnames.txt &gt; p256-results.csv</p></div>
+<div class="code"><p style="font-family:'Courier New', monospace; font-size:26px; line-height:1.45; color:#F6F5F1"><span style="color:#BFC8D9"># 1 Find: each registered domain (subdomains, then the bare domain)</span><br>https://crt.sh/?q=%25.example.com&amp;exclude=expired<br>https://crt.sh/?q=example.com&amp;exclude=expired<br><span style="color:#BFC8D9"># 2 Check: each live host</span><br>xargs ./check-p256-chain.sh &lt; hostnames.txt &gt; p256-results.csv</p></div>
 <div class="footer"><span>IT Advisory ITA-2026-12-01</span><span class="pg"></span></div>
 
 </section>
