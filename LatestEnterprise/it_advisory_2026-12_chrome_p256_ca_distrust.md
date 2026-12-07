@@ -139,7 +139,13 @@ For every unexpired certificate under a domain (Linux or macOS; looks the hostna
 ./check-p256-chain.sh --domain example.com > p256-results.csv
 ```
 
-Wildcard certificates (`*.example.com`) come back as `WILDCARD` rows: the script cannot know which servers use them, so add those hostnames and check them too. Names that only exist internally, or no longer resolve, come back as `ERROR`.
+For several domains, put them in a text file, one per line (blank lines and `#` comments are ignored), and pass the file:
+
+```bash
+./check-p256-chain.sh --domains-file domains.txt > p256-results.csv
+```
+
+Wildcard certificates (`*.example.com`) have no single server to connect to, so the script checks the copy of each wildcard certificate held in the Certificate Transparency logs, with its issuing CA, and reports YES, no or CHECK as for any host. Those rows start with `WILDCARD` in the `detail` column. A YES means the CA that issued the wildcard is affected: find the hostnames that use it (load balancer, CDN or server configuration) and fix them all. Names that only exist internally, or no longer resolve, come back as `ERROR`.
 
 For many hostnames from a file, one per line:
 
@@ -219,8 +225,8 @@ Both produce the same columns:
 | `leaf_key` | Server certificate key type (P-256 here is fine on its own) |
 | `issuing_ca` | The CA that issued the server certificate |
 | `root_ca`, `root_key` | The root the chain ends at, and its key type (`not found` if it could not be located) |
-| `p256_ca_in_chain` | **YES**: a CA in the chain has a P-256 key, fix needed. **no**: chain is fine. **CHECK**: the root could not be found, so check by hand. **WILDCARD** (`--domain` only): find the hosts that use it. **ERROR**: could not connect within `TIMEOUT` seconds (default 10) |
-| `detail` | Which CA triggered YES or CHECK |
+| `p256_ca_in_chain` | **YES**: a CA in the chain has a P-256 key, fix needed. **no**: chain is fine. **CHECK**: the root could not be found, so check by hand. **ERROR**: could not connect within `TIMEOUT` seconds (default 10) |
+| `detail` | Which CA triggered YES or CHECK. Rows starting `WILDCARD` were checked from the Certificate Transparency log copy of a wildcard certificate, not by connecting: find the hosts that use it |
 
 Example output:
 
@@ -236,7 +242,7 @@ Limits:
 
 - The bash script checks the chain the server **sends** plus the root. The PowerShell script checks the chain **Windows builds**, which can differ slightly when CAs are cross-signed. Chrome builds its own path; with cross-signed chains it may not match either.
 - It reports what one server returns. Behind a load balancer or CDN with several certificates, check each hostname and region.
-- The bash script (v1.2) was tested on Linux against test chains with P-256, P-384 and RSA roots and intermediates, an unreachable host and a silent host; its trust-store reading was checked against a real system store, which holds exactly the three P-256 roots listed in section 4. It uses only tools built into macOS but has not yet been run on a Mac. The PowerShell script has not yet been run. Check the first results of each against a browser's certificate viewer.
+- The bash script (v1.3) was tested on Linux against test chains with P-256, P-384 and RSA roots and intermediates, an unreachable host, a silent host, and `--domain` / `--domains-file` with wildcard certificates (against a stand-in for crt.sh); its trust-store reading was checked against a real system store, which holds exactly the three P-256 roots listed in section 4. It uses only tools built into macOS but has not yet been run on a Mac. The PowerShell script has not yet been run. Check the first results of each against a browser's certificate viewer.
 - `--domain` relies on crt.sh, which can be slow or time out for large domains; run it again, or list hostnames by hand.
 
 ---

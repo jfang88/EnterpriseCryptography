@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# check-p256-chain.sh  v1.2  (IT Advisory ITA-2026-12-01)
+# check-p256-chain.sh  v1.3  (IT Advisory ITA-2026-12-01)
 #
 # Checks public TLS certificate chains for CA certificates with a P-256 key
 # (Chrome distrust from 15 March 2027) and reports certificate expiry.
@@ -8,12 +8,15 @@
 # Usage:
 #   ./check-p256-chain.sh host[:port] [host[:port] ...]
 #   ./check-p256-chain.sh --domain example.com [--domain example.org] > p256-results.csv
+#   ./check-p256-chain.sh --domains-file domains.txt > p256-results.csv   (one domain per line)
 #   xargs ./check-p256-chain.sh < hostnames.txt > p256-results.csv
 #
 #   --domain D  looks up every unexpired public certificate issued for D and its subdomains
 #               in the Certificate Transparency logs (crt.sh), then checks each hostname
-#               found. Wildcard names (*.D) are listed as WILDCARD rows: they cannot be
-#               checked directly, so add the real hostnames that use them.
+#               found. Wildcard names (*.D) have no host to connect to, so the script checks
+#               the copy of each wildcard certificate held in the CT logs instead, with its
+#               issuing CA. Those rows say WILDCARD in the detail column: find the real
+#               hostnames that use the wildcard and check them too.
 #
 # What it checks:
 #   1. Every CA certificate the server sends (intermediates, cross-signs, a root if sent).
@@ -37,12 +40,12 @@
 # (standard error), so redirecting with > captures only the CSV.
 #   host,leaf_expiry,leaf_key,issuing_ca,root_ca,root_key,p256_ca_in_chain,detail
 #   p256_ca_in_chain: YES (fix needed), no, CHECK (root could not be verified),
-#                     WILDCARD (from --domain; find the hosts that use it), or ERROR.
+#                     or ERROR (could not connect).
 
 P256_ROOTS="${P256_ROOTS:-Amazon Root CA 3|GlobalSign ECC Root CA - R4|e-Szigno Root CA 2017}"
 TIMEOUT="${TIMEOUT:-10}"
 
-usage() { sed -n '8,16p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '8,19p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 say()   { [ "${QUIET:-0}" = "1" ] || echo "$*" >&2; }
 
 command -v openssl >/dev/null 2>&1 || { echo "error: openssl not found" >&2; exit 2; }
@@ -52,10 +55,20 @@ WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 TARGETS="$WORK/targets"; : > "$TARGETS"; WILDCARDS="$WORK/wildcards"; : > "$WILDCARDS"
 
 # ---- arguments ---------------------------------------------------------------
-crtsh() { # $1 = query; prints names from crt.sh JSON, one per line
+crtsh() { # $1 = query; prints "issuer<TAB>name<TAB>crt.sh id" from crt.sh JSON, one name per line
+  # Each certificate is one JSON object; splitting on "{" puts each on its own line.
   curl -fsSL --max-time 120 "https://crt.sh/?q=$1&output=json&exclude=expired" 2>/dev/null \
-    | grep -oE '"name_value":"[^"]*"' | sed 's/^"name_value":"//; s/"$//' \
-    | awk '{ n = split($0, a, /\\n/); for (i = 1; i <= n; i++) print tolower(a[i]) }'
+    | tr '{' '\n' | awk '
+      match($0, /"issuer_name":"[^"]*"/) { iss = substr($0, RSTART + 15, RLENGTH - 16) }
+      match($0, /"id":[0-9]+/) { id = substr($0, RSTART + 5, RLENGTH - 5) }
+      match($0, /"name_value":"[^"]*"/) {
+        nv = substr($0, RSTART + 14, RLENGTH - 15)
+        # issuer as CN=...;O=...;C=..., the same order as the issuing_ca column of checked rows
+        k = split(iss, p, /, /); r = ""
+        for (j = k; j >= 1; j--) r = r (r == "" ? "" : ";") p[j]
+        n = split(nv, a, /\\n/)
+        for (i = 1; i <= n; i++) print r "\t" tolower(a[i]) "\t" id
+      }'
 }
 add_domain() {
   local d raw n w
@@ -68,12 +81,15 @@ add_domain() {
     echo "warning: no results from crt.sh for $d (no certificates, crt.sh busy, or no internet access); try again or list hosts by hand" >&2
     return
   fi
-  # keep names that are d or end in .d; split wildcards out
-  awk -v d="$d" 'length($0) && ($0 == d || substr($0, length($0) - length(d)) == "." d)' "$raw" | sort -u > "$raw.names"
-  grep '^\*\.' "$raw.names" >> "$WILDCARDS"
-  grep -v '^\*' "$raw.names" | grep -E '^[a-z0-9._-]+$' >> "$TARGETS"
-  n="$(grep -vc '^\*' "$raw.names")"; w="$(grep -c '^\*\.' "$raw.names")"
-  say "  $d: $n hostnames to check, $w wildcard names (listed as WILDCARD rows)"
+  # keep names that are d or end in .d
+  awk -F'\t' -v d="$d" 'length($2) && ($2 == d || substr($2, length($2) - length(d)) == "." d)' "$raw" | sort -u > "$raw.pairs"
+  # hostnames to check
+  cut -f2 "$raw.pairs" | grep -v '^\*' | grep -E '^[a-z0-9._-]+$' | sort -u >> "$TARGETS"
+  # wildcard names: one line per (name, issuing CA), with that CA's newest certificate id
+  awk -F'\t' '$2 ~ /^\*\./ { k = $2 "\t" $1; if (!(k in id) || $3 + 0 > id[k] + 0) { if (!(k in id)) order[++m] = k; id[k] = $3 } }
+              END { for (i = 1; i <= m; i++) print order[i] "\t" id[order[i]] }' "$raw.pairs" >> "$WILDCARDS"
+  n="$(cut -f2 "$raw.pairs" | grep -v '^\*' | sort -u | grep -c .)"; w="$(cut -f2 "$raw.pairs" | grep '^\*\.' | sort -u | grep -c .)"
+  say "  $d: $n hostnames to check, $w wildcard names (checked from their CT log copies)"
 }
 
 [ "$#" -eq 0 ] && usage
@@ -81,6 +97,14 @@ while [ "$#" -gt 0 ]; do
   case "$1" in
     --domain|-d) [ -n "${2:-}" ] || usage; add_domain "$2"; shift 2 ;;
     --domain=*)  add_domain "${1#--domain=}"; shift ;;
+    --domains-file|-f)
+                 [ -r "${2:-}" ] || { echo "error: cannot read domains file '${2:-}'" >&2; exit 2; }
+                 while read -r line || [ -n "$line" ]; do
+                   line="$(echo "$line" | tr -d '\r' | sed 's/#.*//; s/^[[:space:]]*//; s/[[:space:]]*$//')"
+                   [ -n "$line" ] || continue
+                   add_domain "$line"; sleep 2   # be gentle with crt.sh
+                 done < "$2"
+                 shift 2 ;;
     -h|--help)   usage ;;
     -*)          echo "unknown option: $1" >&2; usage ;;
     *)           echo "$1" >> "$TARGETS"; shift ;;
@@ -132,11 +156,8 @@ fetch_chain() { # $1 host, $2 port, $3 output file
 
 # ---- load the trust store once ---------------------------------------------
 echo "host,leaf_expiry,leaf_key,issuing_ca,root_ca,root_key,p256_ca_in_chain,detail"
-while read -r w; do
-  echo "$w,,,,,,WILDCARD,wildcard certificate in CT logs: list the hosts that use it and check them"
-done < "$WILDCARDS"
-total="$(grep -c . "$TARGETS")"
-[ "$total" -gt 0 ] || { say "Nothing to check."; exit 0; }
+total="$(grep -c . "$TARGETS")"; nwild="$(grep -c . "$WILDCARDS")"
+[ "$total" -gt 0 ] || [ "$nwild" -gt 0 ] || { say "Nothing to check."; exit 0; }
 
 INDEX="$WORK/index"; : > "$INDEX"   # one line per trusted root: subject <tab> key id <tab> key type
 if [ -z "${TRUST_BUNDLE:-}" ]; then
@@ -190,38 +211,26 @@ root_keytype() { # $1 = top certificate of the sent chain; prints its issuer's k
   fi
 }
 
-# ---- check each host -------------------------------------------------------
-count=0
-while read -r target; do
-  [ -n "$target" ] || continue
-  count=$((count + 1))
-  host="${target%%:*}"; port="${target##*:}"; [ "$port" = "$target" ] && port=443
-  say "[$count/$total] $host:$port"
-  tmp="$WORK/h"; rm -rf "$tmp"; mkdir -p "$tmp"
-  with_timeout fetch_chain "$host" "$port" "$tmp/raw"
-  awk -v d="$tmp" '/-----BEGIN CERTIFICATE-----/{n++; f=sprintf("%s/%02d.pem", d, n)} f{print > f} /-----END CERTIFICATE-----/{close(f); f=""}' "$tmp/raw"
-  certs=(); for f in "$tmp"/*.pem; do [ -s "$f" ] && certs+=("$f"); done
-  if [ "${#certs[@]}" -eq 0 ]; then
-    echo "$host:$port,ERROR,,,,,ERROR,could not connect within ${TIMEOUT}s or no certificate returned"; continue
-  fi
+# ---- evaluate a chain -------------------------------------------------------
+evaluate() { # $1 = label for the host column, $2 = text to put first in detail; uses the certs array
+  local label="$1" leaf top expiry leafkey issuer flag detail i ca rootname rootkey known
   leaf="${certs[0]}"; top="${certs[${#certs[@]}-1]}"
   expiry="$(openssl x509 -in "$leaf" -noout -enddate | cut -d= -f2)"
   leafkey="$(keytype "$leaf")"
   issuer="$(iss "$leaf")"
-  flag="no"; detail=""
+  flag="no"; detail="$2"
 
-  # 1. CA certificates the server sent
+  # 1. CA certificates in the chain (sent by the server, or downloaded for a wildcard)
   i=1
   while [ "$i" -lt "${#certs[@]}" ]; do
     ca="${certs[$i]}"
     if [ "$(keytype "$ca")" = "P-256" ]; then
-      flag="YES"; detail+="P-256 CA sent: $(cn "$(subj "$ca")") | "
+      flag="YES"; detail+="P-256 CA: $(cn "$(subj "$ca")") | "
     fi
     i=$((i + 1))
   done
 
-  # 2. The root (unless the server already sent a self-signed root)
-  rootname=""; rootkey=""
+  # 2. The root (unless the chain already ends in a self-signed root)
   if [ "$(subj "$top")" = "$(iss "$top")" ] && [ "${#certs[@]}" -gt 1 ]; then
     rootname="$(subj "$top")"; rootkey="$(keytype "$top")"
   else
@@ -243,6 +252,49 @@ while read -r target; do
     flag="CHECK"; detail+="root not in trust store and not downloadable; check manually | "
   fi
 
-  echo "$host:$port,$expiry,$leafkey,$(csv "$issuer"),$(csv "$rootname"),$rootkey,$flag,$(csv "${detail% | }")"
+  echo "$label,$expiry,$leafkey,$(csv "$issuer"),$(csv "$rootname"),$rootkey,$flag,$(csv "${detail% | }")"
+}
+split_pem() { # $1 = input file, $2 = output directory
+  awk -v d="$2" '/-----BEGIN CERTIFICATE-----/{n++; f=sprintf("%s/%02d.pem", d, n)} f{print > f} /-----END CERTIFICATE-----/{close(f); f=""}' "$1"
+}
+
+# ---- wildcard certificates from --domain -------------------------------------
+# A wildcard name has no host to connect to, so check the newest certificate each CA issued
+# for it: download that certificate from crt.sh, download its issuing CA from the address in
+# the certificate, and evaluate the chain exactly as for a host.
+wcount=0
+while IFS="$(printf '\t')" read -r w wca wid; do
+  [ -n "$w" ] || continue
+  wcount=$((wcount + 1))
+  say "[wildcard $wcount/$nwild] $w ($wca)"
+  tmp="$WORK/w"; rm -rf "$tmp"; mkdir -p "$tmp"
+  note="WILDCARD: checked from the CT log copy (crt.sh id $wid); find the hosts that use it | "
+  if [ "$HAVE_CURL" = "1" ] && curl -fsSL --max-time "$TIMEOUT" -o "$tmp/leaf.raw" "https://crt.sh/?d=$wid" 2>/dev/null \
+     && to_pem "$tmp/leaf.raw" "$tmp/01.pem"; then
+    url="$(openssl x509 -in "$tmp/01.pem" -noout -text 2>/dev/null | grep -m1 -oE 'CA Issuers - URI:[^ ]+' | sed 's/CA Issuers - URI://')"
+    if [ -n "$url" ] && curl -fsSL --max-time "$TIMEOUT" -o "$tmp/ca.raw" "$url" 2>/dev/null && to_pem "$tmp/ca.raw" "$tmp/02.pem"; then
+      certs=("$tmp/01.pem" "$tmp/02.pem")
+      evaluate "$w" "$note"
+      continue
+    fi
+  fi
+  echo "$w,,,$(csv "$wca"),,,CHECK,WILDCARD: could not download the certificate or its issuing CA; check the CA against advisory section 4 and find the hosts that use it"
+done < "$WILDCARDS"
+
+# ---- check each host -------------------------------------------------------
+count=0
+while read -r target; do
+  [ -n "$target" ] || continue
+  count=$((count + 1))
+  host="${target%%:*}"; port="${target##*:}"; [ "$port" = "$target" ] && port=443
+  say "[$count/$total] $host:$port"
+  tmp="$WORK/h"; rm -rf "$tmp"; mkdir -p "$tmp"
+  with_timeout fetch_chain "$host" "$port" "$tmp/raw"
+  split_pem "$tmp/raw" "$tmp"
+  certs=(); for f in "$tmp"/*.pem; do [ -s "$f" ] && certs+=("$f"); done
+  if [ "${#certs[@]}" -eq 0 ]; then
+    echo "$host:$port,ERROR,,,,,ERROR,could not connect within ${TIMEOUT}s or no certificate returned"; continue
+  fi
+  evaluate "$host:$port" ""
 done < "$TARGETS"
-say "Done: $count hosts checked."
+say "Done: $count hosts and $wcount wildcard names checked."
