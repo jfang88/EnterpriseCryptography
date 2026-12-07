@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# check-p256-chain.sh  v2.2  (IT Advisory ITA-2026-12-01)
+# check-p256-chain.sh  v2.3  (IT Advisory ITA-2026-12-01)
 #
 # Checks public TLS certificates for a CA with a P-256 key in the chain (Chrome distrusts
 # these from 15 March 2027). Lists EVERY certificate checked, OK and not OK, with the worst first.
@@ -43,6 +43,8 @@
 #
 # Settings (environment variables):
 #   P256_ROOTS    names of known P-256 roots, separated by |
+#   P256_CAS      names of known P-256 issuing CAs, separated by |; used only when a certificate
+#                 from the CT logs cannot be downloaded (default: WE1, Google Trust Services)
 #   TRUST_BUNDLE  a PEM file of trusted roots, used instead of the system store
 #   NO_DOWNLOAD=1 never download certificates (no CT log copies, no issuer downloads)
 #   TIMEOUT       seconds to wait for each connection or download (default 10)
@@ -52,6 +54,7 @@
 #                 crt.sh often takes 15s or more). Each download is tried 3 times.
 
 P256_ROOTS="${P256_ROOTS:-Amazon Root CA 3|GlobalSign ECC Root CA - R4|e-Szigno Root CA 2017}"
+P256_CAS="${P256_CAS:-WE1}"
 TIMEOUT="${TIMEOUT:-10}"
 TAB="$(printf '\t')"
 
@@ -254,7 +257,7 @@ dl() { # $1 = URL, $2 = output file; 3 tries, results cached for the run (crt.sh
     if curl -fsSL --max-time "${DL_TIMEOUT:-60}" -o "$2" "$1" 2>/dev/null && [ -s "$2" ]; then
       mkdir -p "$WORK/cache"; cp "$2" "$key"; return 0
     fi
-    [ "$try" -lt 3 ] && sleep $((try * 3))
+    [ "$try" -lt 3 ] && sleep $((try * 10))   # crt.sh limits how fast it may be called
   done
   mkdir -p "$WORK/cache"; : > "$key.failed"
   return 1
@@ -430,6 +433,18 @@ evaluate() { # $1 = name, $2 = checked_from, $3 = notes to start with; uses the 
        "$rootname" "$rootkey" "$p256" "$(ct_cas "${name%:*}")" "${notes% }"
 }
 
+not_downloaded() { # $1 name, $2 checked_from, $3 issuing CA label, $4 crt.sh id, $5 extra note
+  # The certificate could not be downloaded from crt.sh, but the CT search gave its issuing CA's name.
+  local cn="${3% (*}"
+  if echo "$cn" | grep -qxE "$P256_CAS"; then
+    emit "FIX NEEDED" "$1" "$2" "" "" "$3" "" "" "$cn (known P-256 issuing CA, by name)" "$(ct_cas "${1%:*}")" \
+      "Reissue from a P-384 or RSA CA chain before 15 Dec 2026 (stop renewing from this CA). Certificate (crt.sh id $4) could not be downloaded, so this is from the CA's name. $5"
+  else
+    emit "CHECK BY HAND" "$1" "$2" "" "" "$3" "" "" "" "$(ct_cas "${1%:*}")" \
+      "Could not download this certificate (crt.sh id $4) from crt.sh after 3 tries: re-run later, or check this CA against advisory section 4. $5"
+  fi
+}
+
 ct_copy() { # $1 = crt.sh id, $2 = work dir; downloads that certificate and, if it can, its issuing
             # CA; sets certs. Fails only if the certificate itself cannot be downloaded.
   local id="$1" tmp="$2" url
@@ -461,8 +476,7 @@ while IFS="$TAB" read -r w wca wid; do
   if ct_copy "$wid" "$tmp"; then
     evaluate "$w" "CT log copy (wildcard)" "Find the servers that use this wildcard certificate (crt.sh id $wid)."
   else
-    emit "CHECK BY HAND" "$w" "CT log copy (wildcard)" "" "" "$wca" "" "" "" "$(ct_cas "$w")" \
-         "Could not download the certificate (crt.sh id $wid) from crt.sh after 3 tries: re-run later, or check this CA against advisory section 4, and find the servers that use it."
+    not_downloaded "$w" "CT log copy (wildcard)" "$wca" "$wid" "Find the servers that use this wildcard certificate."
   fi
 done < "$WILDCARDS"
 
@@ -505,8 +519,7 @@ while read -r target; do
     if ct_copy "$id" "$tmp/ct"; then
       evaluate "$label" "$from" "${why} (crt.sh id $id)"
     else
-      emit "CHECK BY HAND" "$label" "$from" "" "" "$ca" "" "" "" "$(ct_cas "$host")" \
-        "Could not download this certificate (crt.sh id $id) from crt.sh after 3 tries: re-run later, or check this CA against advisory section 4. ${why}"
+      not_downloaded "$label" "$from" "$ca" "$id" "$why"
     fi
   done < "$tmp/cas"
 done < "$TARGETS"
