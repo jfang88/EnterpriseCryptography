@@ -133,6 +133,14 @@ For a single hostname:
 .\Check-P256Chain.ps1 www.example.com
 ```
 
+For every unexpired certificate under a domain (Linux or macOS; looks the hostnames up in the Certificate Transparency logs, then checks each one):
+
+```bash
+./check-p256-chain.sh --domain example.com > p256-results.csv
+```
+
+Wildcard certificates (`*.example.com`) come back as `WILDCARD` rows: the script cannot know which servers use them, so add those hostnames and check them too. Names that only exist internally, or no longer resolve, come back as `ERROR`.
+
 For many hostnames from a file, one per line:
 
 ```bash
@@ -198,7 +206,7 @@ Both scripts are in the repository next to this advisory. Download the one for y
 |---|---|---|
 | **File** | [`check-p256-chain.sh`](check-p256-chain.sh) | [`Check-P256Chain.ps1`](Check-P256Chain.ps1) |
 | **Needs** | `bash` 3.2 or later (the macOS default is fine), `openssl` (OpenSSL 1.1.1+, 3.x, or the LibreSSL that ships with macOS), and the standard `awk`, `sed`, `grep`, `mktemp` | Windows PowerShell 5.1 (built into Windows 10/11 and Server 2016+) or PowerShell 7+. Nothing else. |
-| **Optional** | `curl`, to download a root CA that the local trust store does not have | — |
+| **Optional** | `curl`, for `--domain` and to download a root CA that the local trust store does not have | — |
 | **Setup** | `chmod +x check-p256-chain.sh` | If scripts are blocked: `Unblock-File .\Check-P256Chain.ps1`, or run `powershell -ExecutionPolicy Bypass -File .\Check-P256Chain.ps1 <host>` |
 | **Network** | Outbound TCP to each host's TLS port (usually 443), plus HTTP to CA download addresses if `curl` is used. No TLS-inspecting proxy in the path. | Same; Windows itself downloads missing CA certificates. |
 
@@ -211,7 +219,7 @@ Both produce the same columns:
 | `leaf_key` | Server certificate key type (P-256 here is fine on its own) |
 | `issuing_ca` | The CA that issued the server certificate |
 | `root_ca`, `root_key` | The root the chain ends at, and its key type (`not found` if it could not be located) |
-| `p256_ca_in_chain` | **YES**: a CA in the chain has a P-256 key, fix needed. **no**: chain is fine. **CHECK**: the root could not be found, so check by hand |
+| `p256_ca_in_chain` | **YES**: a CA in the chain has a P-256 key, fix needed. **no**: chain is fine. **CHECK**: the root could not be found, so check by hand. **WILDCARD** (`--domain` only): find the hosts that use it. **ERROR**: could not connect within `TIMEOUT` seconds (default 10) |
 | `detail` | Which CA triggered YES or CHECK |
 
 Example output:
@@ -228,7 +236,8 @@ Limits:
 
 - The bash script checks the chain the server **sends** plus the root. The PowerShell script checks the chain **Windows builds**, which can differ slightly when CAs are cross-signed. Chrome builds its own path; with cross-signed chains it may not match either.
 - It reports what one server returns. Behind a load balancer or CDN with several certificates, check each hostname and region.
-- The bash script was tested against test chains with P-256, P-384 and RSA roots and intermediates. The PowerShell script has not yet been run; check its first results against the bash script or a browser.
+- The bash script (v1.2) was tested on Linux against test chains with P-256, P-384 and RSA roots and intermediates, an unreachable host and a silent host; its trust-store reading was checked against a real system store, which holds exactly the three P-256 roots listed in section 4. It uses only tools built into macOS but has not yet been run on a Mac. The PowerShell script has not yet been run. Check the first results of each against a browser's certificate viewer.
+- `--domain` relies on crt.sh, which can be slow or time out for large domains; run it again, or list hostnames by hand.
 
 ---
 
