@@ -103,7 +103,7 @@ begin {
         throw $lastError
     }
 
-    $rootPattern = '^(' + (($P256Roots | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')$'
+    $rootPattern = '(' + (($P256Roots | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')'
 }
 
 process {
@@ -140,8 +140,9 @@ process {
         else { $rootName = $top.Issuer; $rootKey = 'not found' }
 
         # Fallback: known P-256 root names
-        if ($flag -ne 'YES' -and (Get-CN $rootName) -match $rootPattern) {
-            $flag = 'YES'; $detail += "known P-256 root: $(Get-CN $rootName)"
+        # the name may be in CN or OU (GlobalSign ECC Root CA - R4 has it in OU)
+        if ($flag -ne 'YES' -and $rootName -match "(?:^|,\s*)(?:CN|OU)=$rootPattern(?:,|$)") {
+            $flag = 'YES'; $detail += "known P-256 root: $($Matches[1])"
         }
         if (-not $reachedRoot -and $flag -eq 'no') {
             $flag = 'CHECK'; $detail += 'root not in trust store and not downloadable; check manually'
