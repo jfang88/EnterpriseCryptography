@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# check-p256-chain.sh  v1.3  (IT Advisory ITA-2026-12-01)
+# check-p256-chain.sh  v1.4  (IT Advisory ITA-2026-12-01)
 #
 # Checks public TLS certificate chains for CA certificates with a P-256 key
 # (Chrome distrust from 15 March 2027) and reports certificate expiry.
@@ -9,6 +9,7 @@
 #   ./check-p256-chain.sh host[:port] [host[:port] ...]
 #   ./check-p256-chain.sh --domain example.com [--domain example.org] > p256-results.csv
 #   ./check-p256-chain.sh --domains-file domains.txt > p256-results.csv   (one domain per line)
+#   ./check-p256-chain.sh --ct-json saved.json > p256-results.csv  (crt.sh JSON saved from a browser)
 #   xargs ./check-p256-chain.sh < hostnames.txt > p256-results.csv
 #
 #   --domain D  looks up every unexpired public certificate issued for D and its subdomains
@@ -35,6 +36,7 @@
 #   NO_DOWNLOAD=1 never download issuer certificates
 #   TIMEOUT       seconds to wait for each connection or download (default 10)
 #   QUIET=1       no progress messages
+#   CT_TIMEOUT    seconds to wait for each crt.sh lookup (default 300; large domains are slow)
 #
 # Output: CSV on standard output, one line per host; progress messages go to the screen
 # (standard error), so redirecting with > captures only the CSV.
@@ -45,7 +47,7 @@
 P256_ROOTS="${P256_ROOTS:-Amazon Root CA 3|GlobalSign ECC Root CA - R4|e-Szigno Root CA 2017}"
 TIMEOUT="${TIMEOUT:-10}"
 
-usage() { sed -n '8,19p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '8,20p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 say()   { [ "${QUIET:-0}" = "1" ] || echo "$*" >&2; }
 
 command -v openssl >/dev/null 2>&1 || { echo "error: openssl not found" >&2; exit 2; }
@@ -55,41 +57,74 @@ WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 TARGETS="$WORK/targets"; : > "$TARGETS"; WILDCARDS="$WORK/wildcards"; : > "$WILDCARDS"
 
 # ---- arguments ---------------------------------------------------------------
-crtsh() { # $1 = query; prints "issuer<TAB>name<TAB>crt.sh id" from crt.sh JSON, one name per line
+ct_parse() { # $1 = crt.sh JSON file; prints "issuer<TAB>name<TAB>crt.sh id", one name per line
   # Each certificate is one JSON object; splitting on "{" puts each on its own line.
-  curl -fsSL --max-time 120 "https://crt.sh/?q=$1&output=json&exclude=expired" 2>/dev/null \
-    | tr '{' '\n' | awk '
-      match($0, /"issuer_name":"[^"]*"/) { iss = substr($0, RSTART + 15, RLENGTH - 16) }
-      match($0, /"id":[0-9]+/) { id = substr($0, RSTART + 5, RLENGTH - 5) }
-      match($0, /"name_value":"[^"]*"/) {
-        nv = substr($0, RSTART + 14, RLENGTH - 15)
-        # issuer as CN=...;O=...;C=..., the same order as the issuing_ca column of checked rows
-        k = split(iss, p, /, /); r = ""
-        for (j = k; j >= 1; j--) r = r (r == "" ? "" : ";") p[j]
-        n = split(nv, a, /\\n/)
-        for (i = 1; i <= n; i++) print r "\t" tolower(a[i]) "\t" id
-      }'
+  # Spaces around ":" are allowed, so a reformatted or browser-saved file parses the same.
+  tr '{' '\n' < "$1" | awk '
+    function str(key,   v) { # value of "key": "..." on this line, or "" if absent
+      if (!match($0, "\"" key "\"[ \t]*:[ \t]*\"[^\"]*\"")) return ""
+      v = substr($0, RSTART, RLENGTH); sub("^\"" key "\"[ \t]*:[ \t]*\"", "", v); sub(/"$/, "", v); return v
+    }
+    { iss = str("issuer_name"); nv = str("name_value")
+      if (match($0, /"id"[ \t]*:[ \t]*[0-9]+/)) { id = substr($0, RSTART, RLENGTH); gsub(/[^0-9]/, "", id) } }
+    nv != "" {
+      # issuer as CN=...;O=...;C=..., the same order as the issuing_ca column of checked rows
+      k = split(iss, p, /, /); r = ""
+      for (j = k; j >= 1; j--) r = r (r == "" ? "" : ";") p[j]
+      n = split(nv, a, /\\n/)
+      for (i = 1; i <= n; i++) print r "\t" tolower(a[i]) "\t" id
+    }'
 }
-add_domain() {
-  local d raw n w
-  d="$(echo "$1" | tr 'A-Z' 'a-z' | sed 's/^\*\.//; s/^\.//; s/\.$//')"
-  [ "$HAVE_CURL" = "1" ] || { echo "error: --domain needs curl" >&2; exit 2; }
-  say "Looking up unexpired certificates for $d in Certificate Transparency logs (crt.sh)..."
-  raw="$WORK/ct-$d"
-  { crtsh "%25.$d"; crtsh "$d"; } > "$raw"
-  if [ ! -s "$raw" ]; then
-    echo "warning: no results from crt.sh for $d (no certificates, crt.sh busy, or no internet access); try again or list hosts by hand" >&2
-    return
+ct_fetch() { # $1 = query, $2 = output file. crt.sh is often slow or busy for large domains:
+             # retry, and succeed only when the reply is a complete JSON array.
+  local try url="https://crt.sh/?q=$1&output=json&exclude=expired&deduplicate=Y"
+  for try in 1 2 3; do
+    if curl -fsSL --max-time "${CT_TIMEOUT:-300}" -o "$2" "$url" 2>/dev/null \
+       && [ "$(head -c 1 "$2")" = "[" ] && [ "$(tail -c 2 "$2" | tr -d '\n' | tail -c 1)" = "]" ]; then
+      return 0
+    fi
+    [ "$try" -lt 3 ] && { say "    crt.sh did not answer completely (try $try of 3); waiting $((try * ${CT_RETRY_WAIT:-15}))s..."; sleep $((try * ${CT_RETRY_WAIT:-15})); }
+  done
+  return 1
+}
+CT_FAILED="$WORK/ct-failed"; : > "$CT_FAILED"
+add_ct_names() { # $1 = file of "issuer<TAB>name<TAB>id" lines, $2 = domain to keep (empty = keep all), $3 = label
+  local raw="$1" d="$2" n w
+  if [ -n "$d" ]; then  # keep names that are d or end in .d
+    awk -F'\t' -v d="$d" 'length($2) && ($2 == d || substr($2, length($2) - length(d)) == "." d)' "$raw" | sort -u > "$raw.pairs"
+  else
+    awk -F'\t' 'length($2)' "$raw" | sort -u > "$raw.pairs"
   fi
-  # keep names that are d or end in .d
-  awk -F'\t' -v d="$d" 'length($2) && ($2 == d || substr($2, length($2) - length(d)) == "." d)' "$raw" | sort -u > "$raw.pairs"
   # hostnames to check
   cut -f2 "$raw.pairs" | grep -v '^\*' | grep -E '^[a-z0-9._-]+$' | sort -u >> "$TARGETS"
   # wildcard names: one line per (name, issuing CA), with that CA's newest certificate id
   awk -F'\t' '$2 ~ /^\*\./ { k = $2 "\t" $1; if (!(k in id) || $3 + 0 > id[k] + 0) { if (!(k in id)) order[++m] = k; id[k] = $3 } }
               END { for (i = 1; i <= m; i++) print order[i] "\t" id[order[i]] }' "$raw.pairs" >> "$WILDCARDS"
-  n="$(cut -f2 "$raw.pairs" | grep -v '^\*' | sort -u | grep -c .)"; w="$(cut -f2 "$raw.pairs" | grep '^\*\.' | sort -u | grep -c .)"
-  say "  $d: $n hostnames to check, $w wildcard names (checked from their CT log copies)"
+  n="$(cut -f2 "$raw.pairs" | grep -v '^\*' | grep -E '^[a-z0-9._-]+$' | sort -u | grep -c .)"
+  w="$(cut -f2 "$raw.pairs" | grep '^\*\.' | sort -u | grep -c .)"
+  say "  $3: $(grep -c . "$raw.pairs") certificate entries, $n hostnames to check, $w wildcard names"
+}
+add_domain() {
+  local d raw ok=1
+  d="$(echo "$1" | tr 'A-Z' 'a-z' | sed 's/^\*\.//; s/^\.//; s/\.$//')"
+  [ "$HAVE_CURL" = "1" ] || { echo "error: --domain needs curl" >&2; exit 2; }
+  say "Looking up unexpired certificates for $d in Certificate Transparency logs (crt.sh)..."
+  raw="$WORK/ct-$d"; : > "$raw"
+  say "  subdomains (%.$d)..."
+  if ct_fetch "%25.$d" "$raw.sub.json"; then ct_parse "$raw.sub.json" >> "$raw"
+  else ok=0; echo "*.$d" >> "$CT_FAILED"; fi
+  say "  bare domain ($d)..."
+  if ct_fetch "$d" "$raw.apex.json"; then ct_parse "$raw.apex.json" >> "$raw"
+  else ok=0; echo "$d" >> "$CT_FAILED"; fi
+  [ "$ok" = "1" ] || echo "WARNING: crt.sh lookup failed for part of $d, so its results are INCOMPLETE (see the ERROR row in the CSV). Try again later, or save the JSON from your browser and use --ct-json." >&2
+  add_ct_names "$raw" "$d" "$d"
+}
+add_ct_json() { # a crt.sh JSON file saved from a browser
+  local f="$1" raw
+  [ -r "$f" ] || { echo "error: cannot read $f" >&2; exit 2; }
+  [ "$(head -c 1 "$f")" = "[" ] || { echo "error: $f is not crt.sh JSON (open the crt.sh URL with &output=json and save the page)" >&2; exit 2; }
+  raw="$WORK/ctjson-$RANDOM"; ct_parse "$f" > "$raw"
+  add_ct_names "$raw" "" "$f"
 }
 
 [ "$#" -eq 0 ] && usage
@@ -105,6 +140,7 @@ while [ "$#" -gt 0 ]; do
                    add_domain "$line"; sleep 2   # be gentle with crt.sh
                  done < "$2"
                  shift 2 ;;
+    --ct-json)   add_ct_json "${2:-}"; shift 2 ;;
     -h|--help)   usage ;;
     -*)          echo "unknown option: $1" >&2; usage ;;
     *)           echo "$1" >> "$TARGETS"; shift ;;
@@ -156,6 +192,10 @@ fetch_chain() { # $1 host, $2 port, $3 output file
 
 # ---- load the trust store once ---------------------------------------------
 echo "host,leaf_expiry,leaf_key,issuing_ca,root_ca,root_key,p256_ca_in_chain,detail"
+while read -r q; do
+  echo "$q,,,,,,ERROR,crt.sh lookup failed after 3 tries: certificates for $q are MISSING from these results; re-run later or use --ct-json"
+done < "$CT_FAILED"
+sort -u -o "$TARGETS" "$TARGETS"
 total="$(grep -c . "$TARGETS")"; nwild="$(grep -c . "$WILDCARDS")"
 [ "$total" -gt 0 ] || [ "$nwild" -gt 0 ] || { say "Nothing to check."; exit 0; }
 
