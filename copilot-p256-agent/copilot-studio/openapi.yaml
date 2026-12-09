@@ -1,0 +1,197 @@
+swagger: "2.0"
+info:
+  title: P-256 CA chain checker
+  description: >-
+    Checks public TLS certificates for a certificate authority with a P-256 key in the chain, which
+    Chrome stops trusting from 15 March 2027 (IT Advisory ITA-2026-12-01). Finds certificates for a
+    domain in the Certificate Transparency logs, checks each server's chain, and produces a filterable
+    Excel file.
+  version: "1.0"
+# Replace YOUR-FUNCTION-HOST with the host name printed by infra/deploy.sh,
+# for example p256check-ab12cd.azurewebsites.net (Flex Consumption host names can be longer).
+host: YOUR-FUNCTION-HOST
+basePath: /api
+schemes:
+  - https
+consumes:
+  - application/json
+produces:
+  - application/json
+securityDefinitions:
+  functionKey:
+    type: apiKey
+    in: header
+    name: x-functions-key
+security:
+  - functionKey: []
+paths:
+  /checks:
+    post:
+      operationId: StartP256Check
+      summary: Start a P-256 CA chain check
+      description: >-
+        Starts a background check of public TLS certificates for certificate authorities with P-256 keys.
+        Give domains to search in the Certificate Transparency logs (every unexpired certificate for the
+        domain and its subdomains is found and checked) and/or specific hostnames, optionally with a port.
+        Returns a check id at once; the check itself takes from under a minute (a few hostnames) to
+        30 minutes (a large domain). Use GetP256CheckResults with the id to get progress and, when done,
+        the results and the Excel download link.
+      parameters:
+        - name: body
+          in: body
+          required: true
+          schema:
+            type: object
+            properties:
+              domains:
+                type: array
+                description: >-
+                  Registered domains to search in the Certificate Transparency logs, for example
+                  example.com or example.co.uk. Subdomains are included automatically. Up to 20.
+                items:
+                  type: string
+                x-ms-summary: Domains
+              hosts:
+                type: array
+                description: >-
+                  Specific hostnames to check, with :port if not 443, for example portal.example.com:8443.
+                  Up to 300.
+                items:
+                  type: string
+                x-ms-summary: Hostnames
+              requestedBy:
+                type: string
+                description: Email of the person asking, recorded on the Summary sheet.
+                x-ms-summary: Requested by
+      responses:
+        "200":
+          description: The check was started.
+          schema:
+            $ref: "#/definitions/StartResponse"
+        "400":
+          description: The request was not valid (the error says why).
+          schema:
+            $ref: "#/definitions/Error"
+  /checks/{jobId}:
+    get:
+      operationId: GetP256CheckResults
+      summary: Get the progress or results of a P-256 check
+      description: >-
+        Returns the state of a check started with StartP256Check (queued, running, done or failed).
+        When done: the number of results by status (fixNeeded, checkByHand, notChecked, ok), up to 25
+        names that need fixing, and downloadUrl, a short link to the Excel file that works for 3 days.
+        Always give the user the downloadUrl when there is one.
+      parameters:
+        - name: jobId
+          in: path
+          required: true
+          type: string
+          description: The check id returned by StartP256Check, for example 3f9c2a7d01be.
+          x-ms-summary: Check id
+      responses:
+        "200":
+          description: The check's state, and its results when done.
+          schema:
+            $ref: "#/definitions/CheckStatus"
+        "404":
+          description: No check with this id.
+          schema:
+            $ref: "#/definitions/Error"
+definitions:
+  StartResponse:
+    type: object
+    properties:
+      jobId:
+        type: string
+        description: Check id, used to get the results.
+      state:
+        type: string
+        description: queued
+      message:
+        type: string
+        description: What to tell the user.
+  CheckStatus:
+    type: object
+    properties:
+      jobId:
+        type: string
+      state:
+        type: string
+        description: queued, running, done or failed.
+      message:
+        type: string
+        description: A one-line summary to tell the user.
+      createdUtc:
+        type: string
+      startedUtc:
+        type: string
+      finishedUtc:
+        type: string
+      request:
+        type: object
+        properties:
+          domains:
+            type: array
+            items:
+              type: string
+          hosts:
+            type: array
+            items:
+              type: string
+          requestedBy:
+            type: string
+      progress:
+        type: object
+        properties:
+          done:
+            type: integer
+          total:
+            type: integer
+          message:
+            type: string
+      counts:
+        type: object
+        description: Rows by status.
+        properties:
+          fixNeeded:
+            type: integer
+            description: FIX NEEDED - a CA in the chain has a P-256 key; reissue.
+          checkByHand:
+            type: integer
+            description: CHECK BY HAND - the root CA could not be checked.
+          notChecked:
+            type: integer
+            description: NOT CHECKED - could not connect and no CT log copy, or the CT search failed.
+          ok:
+            type: integer
+            description: OK - no P-256 CA in the chain.
+      fixNeeded:
+        type: array
+        description: Up to 25 rows with FIX NEEDED.
+        items:
+          type: object
+          properties:
+            name:
+              type: string
+            issuingCa:
+              type: string
+            p256CaFound:
+              type: string
+            expires:
+              type: string
+            checkedFrom:
+              type: string
+      fileName:
+        type: string
+      downloadUrl:
+        type: string
+        description: Short link to the Excel results file (works for 3 days). Always show it to the user.
+      downloadExpiresUtc:
+        type: string
+      error:
+        type: string
+  Error:
+    type: object
+    properties:
+      error:
+        type: string
