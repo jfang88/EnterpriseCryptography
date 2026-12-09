@@ -1,0 +1,15 @@
+{
+  "IsEncrypted": false,
+  "Values": {
+    "AzureWebJobsStorage": "UseDevelopmentStorage=true",
+    "FUNCTIONS_WORKER_RUNTIME": "python",
+    "RESULTS_CONTAINER": "p256-results",
+    "LINK_HOURS": "72",
+    "MAX_DOMAINS": "20",
+    "MAX_HOSTS": "300",
+    "TIMEOUT": "10",
+    "WORKERS": "16",
+    "P256_ROOTS": "Amazon Root CA 3|GlobalSign ECC Root CA - R4|e-Szigno Root CA 2017",
+    "P256_CAS": "WE1"
+  }
+}

@@ -1,0 +1,11 @@
+# Azure Functions host (Python 3.12, Flex Consumption)
+azure-functions>=1.21
+azure-storage-blob>=12.20
+azure-identity>=1.17
+
+# the check
+cryptography>=43
+pyOpenSSL>=24.2
+requests>=2.32
+certifi
+openpyxl>=3.1
